@@ -34,7 +34,7 @@ libstdc++ 15 and GoogleTest 1.17+. From the repository root:
 sudo apt-get install cmake ninja-build g++-15 g++ python3
 asdf plugin add clang https://github.com/higebu/asdf-llvm.git
 git -C "${ASDF_DATA_DIR:-$HOME/.asdf}/plugins/clang" checkout b7b8dd389c790237145e7436f1cd85b49611e37e
-asdf install
+asdf install clang
 asdf reshim clang
 sudo apt-get install pkg-config libgtest-dev libpopt-dev libconfig-dev libpulse-dev libavahi-client-dev libssl-dev libplist-dev libplist-utils libsodium-dev libgcrypt20-dev uuid-dev libavutil-dev libavcodec-dev libavformat-dev libswresample-dev xxd
 cmake -S . -B build/cmake -G Ninja \
