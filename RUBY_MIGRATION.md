@@ -141,6 +141,16 @@ Exit criteria: the reference is reproducible, the candidate dependencies have
 been exercised on Ruby 4, and the audio/timing prototypes meet the established
 baseline within documented tolerances. Resolve gaps before building on them.
 
+Initial verification (December 20, 2026): Ruby 4.0.10 runs the Bundler-locked
+Minitest suite with `bundle exec rake test`. The existing Release reference
+build was rebuilt from `89717380`, whose C++ source is unchanged from 7.1.0.
+On Arch Linux x86_64 with CMake 4.2.3, 721 of 722 CTest cases passed. The
+`configure-contract` case failed because the locally installed compiler reports
+Clang 23.1.7 while fresh configurations require 23.1.3. The full test inventory
+and results from this run are in the local `build/ruby-reference/` directory.
+Reference reproduction on the pinned compiler and target distribution remains
+pending, along with playback measurements and native dependency prototypes.
+
 ### 2. Port settings, lifecycle and deterministic domain logic
 
 - Port `src/app/`, `src/runtime/` and the relevant `src/platform/utilities/`
@@ -165,6 +175,13 @@ baseline within documented tolerances. Resolve gaps before building on them.
 
 Exit criteria: deterministic results and configuration/CLI behavior agree with
 the reference, and unit tests exercise each migrated behavior.
+
+The initial Ruby slice implements startup argument parsing in
+[`StartupOptions`](lib/shairport2/application/startup_options.rb). Its
+[tests](test/application/startup_options_test.rb) cover all 21 cases from
+[`tests/startup_options_test.cpp`](tests/startup_options_test.cpp), with explicit
+error messages and configuration path ownership. Executing the parsed operations
+and validating configuration remain pending.
 
 ### 3. Port discovery, RTSP, pairing and sessions
 

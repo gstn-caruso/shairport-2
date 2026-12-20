@@ -135,6 +135,15 @@ network setup, stream format, reproduction steps and relevant logs.
 Production C++26 code lives in `src/`, tests in `tests/`, the timing companion in
 `companion/nqptp/`, and the embedded pairing library in `pair_ap/`.
 
+The [Ruby migration](RUBY_MIGRATION.md) uses Ruby 4.0.10, Bundler, Minitest and
+Rake. Migrated code lives in `lib/` and its tests in `test/`. From the repository
+root, with the pinned Ruby installed, run:
+
+```sh
+bundle install
+bundle exec rake test
+```
+
 CI runs Release, ASan+UBSan and TSan on AMD64, including installation and package
 checks. Real-device playback, Home pairing and multiroom synchronization need
 manual validation. Re-pairing during active IO and cooperative shutdown remain
