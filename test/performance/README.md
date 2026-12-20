@@ -23,7 +23,26 @@ processes run as the invoking user. The output directory must be new or empty.
 The third argument selects `alac`, `aac`, or `both`. Optional fifth and
 sixth arguments select the implementation (`native`, `ruby`, or `both`,
 default both) and diagnostic verbosity (default 1). Level 3 enables Ruby sync
-decision tracing. To run a separate detailed Ruby-only trace:
+decision tracing. The seventh argument selects the Ruby receiver's execution
+mode (`interpreter`, `yjit`, or `zjit`, default interpreter). The benchmark
+checks that the requested JIT is actually enabled in the receiver's Ruby
+executable. The packet sender and reference receiver are unaffected by this
+setting, and the Ruby result includes `ruby_mode` and `ruby_version`.
+The Ubuntu candidate runtime is built with YJIT support and uses the
+interpreter by default. ZJIT comparisons require a separate Ruby build with
+experimental ZJIT support.
+
+Compare interpreter and YJIT runs with the same duration, workload, and
+verbosity:
+
+```sh
+test/performance/run-private.sh /path/to/reference/shairport-2 \
+  30 both build/ruby-performance/interpreter ruby 1 interpreter
+test/performance/run-private.sh /path/to/reference/shairport-2 \
+  30 both build/ruby-performance/yjit ruby 1 yjit
+```
+
+Run a separate detailed Ruby-only trace:
 
 ```sh
 test/performance/run-private.sh /path/to/reference/shairport-2 \
@@ -56,3 +75,20 @@ blocks indicate potential dropouts in the captured PCM. CPU and RSS depend on
 the host and diagnostic verbosity. Resync counts come from Ruby's verbose
 decision trace. Real sender devices, real PTP networking, hardware output,
 hardware underrun counters and extended playback require separate validation.
+
+## Timing microbenchmarks
+
+Measure the timing companion's clock-follow and signed clock arithmetic hot
+paths, together with stable reads and changed publish/read cycles through
+SMI10 shared memory:
+
+```sh
+bundle exec ruby -Ilib test/performance/timing_benchmark.rb 100000
+```
+
+The helper repeats each deterministic workload and reports elapsed microseconds
+and allocated Ruby objects per operation. It creates and removes an isolated
+SMI10 region. To compare implementations, run the same script with `-I`
+pointing at the earlier version's `lib` directory, in the same Ruby execution
+mode. Use the separate [reference companion check](../timing/reference_companion_check.rb)
+with `--benchmark` for the companion's synthetic UDP send-to-capture latency.

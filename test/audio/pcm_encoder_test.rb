@@ -66,6 +66,55 @@ class PcmEncoderTest < Minitest::Test
     assert encoder.dithers?
   end
 
+  def test_batch_encoding_preserves_signed_saturation_dither_and_byte_order
+    samples = [-(1 << 32), -(1 << 31), -0x12345678, -65537, -1, 0, 1,
+               65537, 0x12345678, (1 << 31) - 1, 1 << 32, 0]
+    settings = [[0x10000, false, 0], [0x10000, false, 32], [0x8000, false, 32],
+                [0x18000, false, 16], [-0x10000, false, 32], [(1 << 31) - 1, false, 32],
+                [0x10000, true, 16]]
+    PcmEncoder::ENCODINGS.each do |format, encoding|
+      settings.each do |gain, mono, input_bits|
+        random = Random.new(123)
+        reference_random = Random.new(123)
+        encoder = PcmEncoder.new(random: -> { random.rand(1 << 64) })
+        encoder.configure(sample_format: format, channels: 2, effective_input_bits: input_bits)
+        encoder.begin_frame(gain_fixed16: gain, mono: mono)
+        dither = gain != 0x10000 || mono || input_bits > encoding.bits
+        expected, = reference_encode(samples, encoding, gain, dither, reference_random, 0)
+
+        encoder.append_sample(samples.first)
+        encoder.append_samples(samples.drop(1))
+        result = encoder.finish_frame
+        assert_equal samples.size / 2, result.frames
+        assert_equal expected, result.bytes, "#{format}, gain=#{gain}, mono=#{mono}, effective bits=#{input_bits}"
+      end
+    end
+  end
+
+  def test_silence_advances_the_full_random_source_across_output_format_changes
+    random = Random.new(456)
+    reference_random = Random.new(456)
+    encoder = PcmEncoder.new(random: -> { random.rand(1 << 64) })
+    encoder.configure(sample_format: :s32_le, channels: 2, effective_input_bits: 32)
+    encoder.begin_frame(gain_fixed16: 0x10000, mono: false)
+    expected, previous_random = reference_encode(Array.new(34, 0), PcmEncoder::ENCODINGS.fetch(:s32_le),
+                                                   0x10000, false, reference_random, 0, silence: true)
+    assert_equal expected, encoder.silence(17, policy: :disabled).bytes
+
+    encoder.configure(sample_format: :s8, channels: 2, effective_input_bits: 32)
+    encoder.begin_frame(gain_fixed16: 0x10000, mono: false)
+    expected, previous_random = reference_encode(Array.new(6, 0), PcmEncoder::ENCODINGS.fetch(:s8),
+                                                   0x10000, true, reference_random, previous_random, silence: true)
+    assert_equal expected, encoder.silence(3).bytes
+
+    samples = [-1, 1, -65536, 65536]
+    expected, = reference_encode(samples, PcmEncoder::ENCODINGS.fetch(:s8), 0x10000,
+                                 true, reference_random, previous_random)
+    encoder.begin_frame(gain_fixed16: 0x10000, mono: false)
+    encoder.append_samples(samples)
+    assert_equal expected, encoder.finish_frame.bytes
+  end
+
   def test_invalid_configuration_and_partial_frame
     encoder = PcmEncoder.new(random: -> { 0 })
     refute encoder.configure(sample_format: :auto, channels: 1, effective_input_bits: 16)
@@ -75,5 +124,33 @@ class PcmEncoderTest < Minitest::Test
     encoder.append_sample(0)
     assert_equal :incomplete_pcm_frame,
                  assert_raises(Shairport2::Audio::AudioError) { encoder.finish_frame }.kind
+  end
+
+  private
+
+  # The reference's signed 64-bit saturation and triangular dither before
+  # quantization. Keep the full-precision arithmetic independent of the fast path.
+  def reference_encode(samples, encoding, gain, dither, random, previous_random, silence: false)
+    minimum = -(1 << 63)
+    maximum = (1 << 63) - 1
+    shift = 64 - encoding.bits
+    mask = (1 << shift) - 1
+    bytes = +"".b
+    samples.each do |sample|
+      scaled = (sample * gain * 65536).clamp(minimum, maximum)
+      if dither || silence
+        value = random.rand(1 << 64)
+        noise = (value & mask) - (previous_random & mask)
+        previous_random = value
+        scaled = (scaled + noise).clamp(minimum, maximum) if dither
+      end
+      quantized = (scaled >> shift) + encoding.bias
+      quantized &= (1 << encoding.bits) - 1 unless encoding.sign_extend
+      encoding.bytes.times do |byte|
+        offset = encoding.little_endian ? byte : encoding.bytes - byte - 1
+        bytes << ((quantized >> (offset * 8)) & 0xff)
+      end
+    end
+    [bytes, previous_random]
   end
 end

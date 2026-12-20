@@ -27,4 +27,18 @@ class PcmOutputQueueTest < Minitest::Test
     queue.consume(8)
     assert_equal 0, queue.occupied_frames
   end
+
+  def test_wraparound_copies_binary_bytes_without_changing_the_source
+    queue = Queue.new(capacity_frames: 3, bytes_per_frame: 2)
+    pcm = "\u00ff\0a\u00fe".freeze
+    original = pcm.dup
+    assert_equal 6, queue.enqueue(pcm)
+    queue.consume(4)
+    assert_equal 4, queue.enqueue("\0\xff\x80\x01".b.freeze)
+    bytes = queue.copy_to(6)
+    assert_equal [0xc3, 0xbe, 0, 0xff, 0x80, 1], bytes.bytes
+    assert_equal Encoding::BINARY, bytes.encoding
+    assert_equal original, pcm
+    assert_equal Encoding::UTF_8, pcm.encoding
+  end
 end

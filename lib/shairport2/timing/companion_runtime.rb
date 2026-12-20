@@ -55,7 +55,10 @@ module Shairport2
             @state.control(bytes, time)
           elsif sender.ip? && sender.ip_port == port
             # inet_ntop in the reference supplies an address without a scope ID.
-            @state.receive(bytes, sender.ip_address.split("%", 2).first, time)
+            address = sender.ip_address
+            scope = address.index("%".freeze)
+            address = address.byteslice(0, scope) if scope
+            @state.receive(bytes, address, time)
           end
         end
         now = @clock.call

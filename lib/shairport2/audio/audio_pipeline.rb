@@ -11,9 +11,11 @@ module Shairport2
     # Per-session codec, resampler and encoder. The output device belongs to
     # the application; session ownership decides when its stream can be used.
     class AudioPipeline
+      RANDOM_LIMIT = 1 << 64
+
       attr_reader :input_audio, :selected_output
 
-      def initialize(settings:, output:, volume:, random: -> { Random.rand(1 << 64) },
+      def initialize(settings:, output:, volume:, random: -> { Random.rand(RANDOM_LIMIT) },
                      choose: ->(frames) { Random.rand(1...(frames - 1)) }, decode_error: nil)
         @settings = settings
         @output = output

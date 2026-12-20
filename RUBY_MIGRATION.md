@@ -492,6 +492,10 @@ Ruby in an Ubuntu 26.04 container, runs the Ruby integration suite, verifies the
 staged artifact and performs install/removal without a system Ruby or service
 activation. It uses the commit timestamp as `SOURCE_DATE_EPOCH` and compares
 repeated Debian archive assembly from the same stage byte for byte.
+The optimized candidate builds optional YJIT support with Ubuntu's Rust
+compiler at build time. The default execution mode is the interpreter; the
+receiver service can opt in using `RUBY_YJIT_ENABLE=1`. The candidate job
+exercises the interpreter and YJIT modes against the same native libraries.
 Independent private Ruby/gem rebuild reproducibility remains to be measured.
 The candidate's only first-party compiled runtime source is the 71-line
 `lib/shairport2/native/ffmpeg_accessors.c` ABI boundary; settings, protocol,
@@ -510,18 +514,33 @@ No candidate unit was enabled. This establishes a reversible side-by-side
 candidate installation using the actual release package. The initial stable
 snapshot passed on Arch (404 tests, 8,005 assertions) and on a clean Ubuntu
 26.04 AMD64 root filesystem (404 tests, 9,577 assertions). After continuous
-PulseAudio servicing, resynchronization and the final application fixes, the
-final suite passed on Arch (411 tests, 9,314 assertions) and a clean Ubuntu
-26.04 snapshot (411 tests, 9,893 assertions), with no failures, errors or skips.
+PulseAudio servicing, resynchronization and the application fixes, the
+initial complete candidate suite passed on Arch (411 tests, 9,314 assertions)
+and a clean Ubuntu 26.04 snapshot (411 tests, 9,893 assertions), with no
+failures, errors or skips.
 Assertion counts vary with the concurrent stress tests. The target uses CRuby
-4.0.10, FFmpeg 8.0.1 and libconfig 1.7.3. The final target log is
+4.0.10, FFmpeg 8.0.1 and libconfig 1.7.3. The initial complete target log is
 `build/ruby-package/ubuntu-ruby-tests-clean-final.log`. Actual standalone
 PulseAudio 17.0 integration was also repeated three times on Ubuntu, with all
 runtime playback (2 tests, 56 assertions) and direct output (2 tests, 30
 assertions) runs passing. CI includes these isolated native-PulseAudio tests.
-The local candidate package and its checksum file are
+The initial complete local candidate package and its checksum file are
 `build/ruby-package/packages-ubuntu/shairport-2-ruby-candidate_7.1.0_amd64.deb`
 and `shairport-2-ruby-candidate_7.1.0_amd64.deb.sha256` in the same directory.
+The optimized snapshot passed the expanded 417-test suite on Arch in the
+interpreter (9,995 assertions) and with YJIT enabled (8,328 assertions).
+The rebuilt Ubuntu private runtime uses CRuby 4.0.10 with YJIT support
+compiled by Rust 1.93.1, and defaults to the interpreter. The target
+interpreter suite passed all 417 tests (10,199 assertions) and the YJIT-enabled
+suite passed 417 tests (10,319 assertions), with no failures, errors or skips
+in any of the four runs. Genuine PulseAudio runtime and direct output
+integration passed in both target modes (2 tests, 56 assertions and 2 tests,
+34 assertions per mode). The target logs are
+`build/ruby-package/ubuntu-performance-default.log` and
+`build/ruby-package/ubuntu-performance-yjit.log`. The private runtime's Ruby
+executable has no dynamic Rust or LLVM library dependency and ships the
+relevant Rust library licenses. The optimized local candidate package and
+checksum are generated in `build/ruby-package/packages-ubuntu-performance/`.
 The candidate remains available for device validation before the in-place
 upgrade/rollback tests, normal command switch and removal of the C++ reference.
 
@@ -669,6 +688,84 @@ AAC sync interval differs. Reproduce the workload with the
 test/performance/run-private.sh build/ruby-reference/pinned/shairport-2 \
   30 both build/ruby-reference/performance/repeat
 ```
+
+The subsequent receiver optimization pass focused on PCM encoding,
+allocation rates and PulseAudio servicing. PCM conversion keeps samples in a
+flat array, packs complete sample batches, and avoids intermediate large
+integers during gain, dither and interpolation. Signed clipping, quantization,
+random-stream advancement, and byte order are covered by
+[encoder tests](test/audio/pcm_encoder_test.rb) and
+[playback sample tests](test/audio/playback_samples_test.rb) against the
+previous full-precision calculations. The audio output queue avoids copies on
+contiguous reads and writes. PulseAudio writes pass binary buffers directly to
+the native copy operation, reuse latency result storage, and reduce polling
+when playback is corked.
+
+Two 20-second synthetic wire trials for each receiver version and codec on
+CRuby 4.0.10 compared commit `421c6794` with the optimized interpreter. The
+same workload and verbosity were used for both versions. Ranges below reflect
+the two runs of each configuration.
+
+| Codec | Version | CPU (% of one core) | Mean RSS (KiB) | Active signal (s) | Interior near-silent 20 ms blocks |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ALAC | Previous | 23.46–24.11 | 80,620–82,839 | 20.02 | 0 / 901 |
+| ALAC | Optimized | 12.50–13.10 | 71,290–72,135 | 20.02 | 0 / 901 |
+| AAC | Previous | 15.66–15.96 | 81,137–81,485 | 20.00–20.02 | 0 / 900–901 |
+| AAC | Optimized | 8.25–9.15 | 77,531–77,690 | 20.00 | 1 / 901 |
+
+Ruby receiver CPU fell by approximately 46% for ALAC and 45% for AAC when
+comparing the two-run means. The optimized receiver also reduced sampled RSS.
+AAC's single near-silent capture block aligns with the source AAC fixture's
+repetition seam, which is also present when FFmpeg decodes the fixture directly.
+ALAC reported zero missing/late packets and resends in all four runs. These
+tests measure software-sink continuity and do not establish physical
+presentation timing. The recorded results and profiles are in
+`build/ruby-performance/optimization/`.
+
+Single additional 20-second trials evaluated both JIT implementations
+available in the development host's CRuby 4.0.10. The same optimized code
+and playback fixture were used in each mode.
+
+| Codec | Ruby mode | CPU (% of one core) | Mean RSS (KiB) |
+| --- | --- | ---: | ---: |
+| ALAC | Interpreter, mean of two runs | 12.80 | 71,713 |
+| ALAC | YJIT | 10.10 | 81,533 |
+| ALAC | ZJIT | 11.75 | 97,957 |
+| AAC | Interpreter, mean of two runs | 8.70 | 77,611 |
+| AAC | YJIT | 6.70 | 86,155 |
+| AAC | ZJIT | 8.25 | 102,265 |
+
+YJIT reduced CPU by a further 21–23%, with an 11–14% RSS increase from the
+optimized interpreter. ZJIT had a smaller CPU benefit and a 32–37% RSS
+increase. The candidate private runtime includes optional YJIT, with the
+interpreter as the default and experimental ZJIT disabled at build time.
+The choice allows users to evaluate the observed CPU/memory tradeoff on
+their hardware. Use the [benchmark mode selector](test/performance/README.md)
+for paired interpreter and JIT measurements under real host loads.
+
+An allocation-reduction pass on the timing paths retains the SMI10 memory
+fences and validates both copies of the shared-memory clock sample on every
+read. The reader reuses an immutable result when the validated bytes match
+the previous sample. Signed clock arithmetic uses a fast path for differences
+that fit in a signed 64-bit integer; the wraparound path handles larger
+differences. Duplicate PTP origin calculations are also removed.
+
+Two repeated interpreter microbenchmark runs on the development host compared
+the optimized timing paths with commit `421c6794`:
+
+| Timing operation | Previous (μs/op) | Optimized (μs/op) | Previous → optimized allocated objects/op |
+| --- | ---: | ---: | ---: |
+| Stable validated SMI10 read | 2.285–2.327 | 0.835–0.836 | 14 → 6 |
+| Changed SMI10 publish/read | 3.648–3.658 | 2.969–3.055 | Unchanged |
+| PTP Follow_Up processing | 2.992–3.072 | 2.566–2.617 | 23.77 → 15 |
+| Common signed clock difference | 0.287–0.289 | 0.126–0.128 | 4.5 → 0 |
+
+All 2,775 deterministic reference snapshots and bidirectional SMI10
+interoperation checks passed. Two interleaved loopback comparisons produced
+variable UDP send-to-capture latency, so the microbenchmark improvements do
+not establish an end-to-end tail-latency bound. Reproduce the
+[timing microbenchmark](test/performance/README.md#timing-microbenchmarks) with
+`bundle exec ruby -Ilib test/performance/timing_benchmark.rb 100000`.
 
 Acceptance tolerances, physical presentation error, CPU contention/network
 loss, long runs, and multiroom behavior still require measurement with actual

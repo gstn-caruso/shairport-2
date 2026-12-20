@@ -17,8 +17,10 @@ module Shairport2
 
         offset = (@read_offset + @occupied_bytes) % @buffer.bytesize
         first = [bytes, @buffer.bytesize - offset].min
-        @buffer[offset, first] = pcm.byteslice(0, first).b
-        @buffer[0, bytes - first] = pcm.byteslice(first, bytes - first).b
+        @buffer[offset, first] = pcm.byteslice(0, first).force_encoding(Encoding::BINARY)
+        if bytes > first
+          @buffer[0, bytes - first] = pcm.byteslice(first, bytes - first).force_encoding(Encoding::BINARY)
+        end
         @occupied_bytes += bytes
         bytes
       end
@@ -28,7 +30,9 @@ module Shairport2
         return "".b if bytes.zero?
 
         first = [bytes, @buffer.bytesize - @read_offset].min
-        @buffer.byteslice(@read_offset, first) + @buffer.byteslice(0, bytes - first)
+        result = @buffer.byteslice(@read_offset, first)
+        result << @buffer.byteslice(0, bytes - first) if bytes > first
+        result
       end
 
       def consume(bytes)

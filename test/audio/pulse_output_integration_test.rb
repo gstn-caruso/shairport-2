@@ -16,10 +16,13 @@ class PulseOutputIntegrationTest < Minitest::Test
       output = Audio::PulseOutput.new(server: environment.fetch("PULSE_SERVER"), sink: "shairport_test")
       begin
         output.configure(rate: 48_000, channels: 2, sample_bits: 16, buffer_frames: 4800)
-        assert_equal 24_000, output.play([8000, -8000].pack("s<*") * 24_000)
-        assert_operator output.queued_frames, :>, 0
-        PulseTestSupport.wait_until(timeout: 5) { output.queued_frames.zero? }
-        assert_equal 0, output.queued_frames
+        2.times do
+          assert_equal 24_000, output.play([8000, -8000].pack("s<*") * 24_000)
+          assert_operator output.queued_frames, :>, 0
+          PulseTestSupport.wait_until(timeout: 5) { output.queued_frames.zero? }
+          assert_equal 0, output.queued_frames
+          output.flush
+        end
       ensure
         output.close
       end

@@ -94,7 +94,9 @@ module Shairport2
       attach_function :pa_stream_get_state, [:pointer], :int
       attach_function :pa_stream_get_device_index, [:pointer], :uint32
       attach_function :pa_stream_writable_size, [:pointer], :size_t
-      attach_function :pa_stream_write, [:pointer, :pointer, :size_t, :pointer, :int64, :int], :int
+      # Playback writes use a null free callback, so libpulse copies the input
+      # buffer before returning. FFI can pass the Ruby string directly.
+      attach_function :pa_stream_write, [:pointer, :buffer_in, :size_t, :pointer, :int64, :int], :int
       attach_function :pa_stream_get_latency, [:pointer, :pointer, :pointer], :int
       attach_function :pa_stream_is_corked, [:pointer], :int
       attach_function :pa_stream_cork, [:pointer, :int, :success_cb, :pointer], :pointer

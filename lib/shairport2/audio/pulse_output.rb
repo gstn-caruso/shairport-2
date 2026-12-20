@@ -50,6 +50,8 @@ module Shairport2
             raise AudioError.new(:pulse_connection_failed, NATIVE.pa_context_errno(@context)) if state > NATIVE::CONTEXT_READY
             state == NATIVE::CONTEXT_READY
           end
+          @latency = FFI::MemoryPointer.new(:uint64)
+          @latency_negative = FFI::MemoryPointer.new(:int)
           @pump_thread = Thread.new { service_mainloop }
         rescue Exception
           release
@@ -154,15 +156,16 @@ module Shairport2
       def play(bytes)
         @mutex.synchronize do
           ensure_stream
+          was_empty = @queue.occupied_bytes.zero?
           accepted = @queue.enqueue(bytes)
           pump_pcm
+          @pump_changed.signal if was_empty && accepted.positive?
           accepted / @frame_bytes
         end
       end
 
       def poll
         @mutex.synchronize do
-          ensure_context
           service_output
         end
       end
@@ -175,14 +178,10 @@ module Shairport2
         @mutex.synchronize do
           ensure_stream
           pump
-          FFI::MemoryPointer.new(:uint64) do |latency|
-            FFI::MemoryPointer.new(:int) do |negative|
-              result = NATIVE.pa_stream_get_latency(@stream, latency, negative)
-              raise AudioError.new(:pulse_latency_unavailable, result) if result.negative?
+          result = NATIVE.pa_stream_get_latency(@stream, @latency, @latency_negative)
+          raise AudioError.new(:pulse_latency_unavailable, result) if result.negative?
 
-              return @queue.occupied_frames + latency.read_uint64 * @rate / 1_000_000
-            end
-          end
+          @queue.occupied_frames + @latency.read_uint64 * @rate / 1_000_000
         end
       end
 
@@ -284,9 +283,9 @@ module Shairport2
       def service_mainloop
         @mutex.synchronize do
           until @pump_stopped
-            ensure_context
             service_output
-            @pump_changed.wait(@mutex, @stream ? 0.002 : 0.020)
+            active = @stream && (@queue.occupied_bytes.positive? || NATIVE.pa_stream_is_corked(@stream).zero?)
+            @pump_changed.wait(@mutex, active ? 0.002 : 0.020)
           end
         rescue AudioError => error
           @pump_failure = error
@@ -294,16 +293,20 @@ module Shairport2
       end
 
       def service_output
-        if @stream && @queue.occupied_frames.positive?
+        if @stream && @queue.occupied_bytes.positive?
           pump_pcm
         else
+          ensure_context
           pump
         end
       end
 
       def pump_pcm
         ensure_stream
-        bytes = @queue.copy_to(writable_bytes)
+        writable = writable_bytes
+        return 0 if writable < @frame_bytes || @queue.occupied_bytes.zero?
+
+        bytes = @queue.copy_to(writable)
         written = write_bytes(bytes, bytes.bytesize)
         @queue.consume(written * @frame_bytes)
         written
@@ -326,12 +329,12 @@ module Shairport2
       def write_bytes(bytes, length)
         return 0 if length.zero?
 
-        FFI::MemoryPointer.new(:uint8, length) do |buffer|
-          buffer.put_bytes(0, bytes, 0, length)
-          result = NATIVE.pa_stream_write(@stream, buffer, length, nil, 0, 0)
-          raise AudioError.new(:pulse_write_failed, result) if result.negative?
+        result = NATIVE.pa_stream_write(@stream, bytes, length, nil, 0, 0)
+        raise AudioError.new(:pulse_write_failed, result) if result.negative?
+        if NATIVE.pa_stream_is_corked(@stream).positive?
+          cork(false)
+          @pump_changed.signal
         end
-        cork(false) if NATIVE.pa_stream_is_corked(@stream).positive?
         length / @frame_bytes
       end
 
@@ -468,6 +471,9 @@ module Shairport2
           NATIVE.pa_mainloop_free(@loop)
           @loop = nil
         end
+        @latency&.free
+        @latency_negative&.free
+        @latency = @latency_negative = nil
         @subscription = nil
       end
     end

@@ -26,7 +26,7 @@ fi
 tar -xJf "$archive" -C "$work"
 cd "$work/ruby-$version"
 private_prefix=/usr/lib/shairport-2-ruby-candidate/runtime
-./configure --prefix="$private_prefix" --enable-load-relative --disable-install-doc --disable-shared --disable-yjit --disable-zjit
+./configure --prefix="$private_prefix" --enable-load-relative --disable-install-doc --disable-shared --enable-yjit --disable-zjit
 make -j "${JOBS:-4}"
 make install DESTDIR="$work/runtime-root"
 # With load-relative enabled, CRuby installs directly under DESTDIR and
@@ -36,5 +36,16 @@ mkdir -p "$runtime/share/doc/ruby"
 for license in COPYING BSDL LEGAL; do
   if [ -f "$license" ]; then cp "$license" "$runtime/share/doc/ruby/"; fi
 done
+# The Ubuntu build statically links Rust library code into the YJIT runtime.
+if command -v dpkg-query >/dev/null 2>&1; then
+  rust_libdir=$(rustc --print target-libdir)
+  for library in "$rust_libdir"/libstd-*.rlib; do
+    rust_package=$(dpkg-query -S "$library")
+    cp "/usr/share/doc/${rust_package%%:*}/copyright" "$runtime/share/doc/ruby/RUST-LICENSES"
+    break
+  done
+fi
 "$runtime/bin/ruby" -v
 "$runtime/bin/ruby" -ropenssl -rbundler -e 'puts "OpenSSL #{OpenSSL::OPENSSL_VERSION}; Bundler #{Bundler::VERSION}"'
+env -u RUBYOPT -u RUBY_YJIT_ENABLE -u RUBY_ZJIT_ENABLE "$runtime/bin/ruby" -e 'abort "Expected interpreter with optional YJIT" unless defined?(RubyVM::YJIT) && !RubyVM::YJIT.enabled? && !defined?(RubyVM::ZJIT)'
+env -u RUBYOPT -u RUBY_ZJIT_ENABLE RUBY_YJIT_ENABLE=1 "$runtime/bin/ruby" -e 'abort "Could not enable YJIT" unless RubyVM::YJIT.enabled?'

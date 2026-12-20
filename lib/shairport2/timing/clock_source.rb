@@ -4,6 +4,7 @@
 
 require_relative "clock_sample"
 require_relative "ptp_packet"
+require_relative "rtp_arithmetic"
 
 module Shairport2
   module Timing
@@ -56,7 +57,8 @@ module Shairport2
         return unless announced?
 
         @announcements = 0
-        observe_clock_progress(packet.precise_origin, reception_time)
+        origin = packet.precise_origin
+        observe_clock_progress(origin, reception_time)
         @follow_ups += 1 if @follow_ups < 100
         @previous_time = 0 if @previous_grandmaster != @grandmaster_id
         @previous_grandmaster = @grandmaster_id
@@ -66,7 +68,7 @@ module Shairport2
           return
         end
 
-        offset = (packet.precise_origin + packet.correction - reception_time) & UINT64_MASK
+        offset = (origin + packet.correction - reception_time) & UINT64_MASK
         smoothed_offset = if @previous_time.zero?
                             @mastership_start = reception_time
                             offset
@@ -98,12 +100,12 @@ module Shairport2
       end
 
       def smooth(offset, reception_time)
-        jitter = (offset - @previous_offset) & UINT64_MASK
-        jitter -= UINT64_MASK + 1 if jitter > UINT64_MASK / 2
+        jitter = RtpArithmetic.time_difference(offset, @previous_offset)
         duration = @mastership_start.zero? ? 0 : reception_time - @mastership_start
         adjustment = if jitter.negative?
                        # C integer division truncates toward zero, including negative jitter.
-                       duration > WARMUP ? -([jitter, NEGATIVE_JITTER_LIMIT].max.abs / 256) : 0
+                       limited = jitter < NEGATIVE_JITTER_LIMIT ? NEGATIVE_JITTER_LIMIT : jitter
+                       duration > WARMUP ? -(limited.abs / 256) : 0
                      elsif duration < WARMUP
                        jitter
                      else

@@ -18,14 +18,20 @@ class PlaybackBenchmark < ReferenceRtspCheck
   CAPTURE_BLOCK = CAPTURE_RATE / 50
   MONOTONIC = Process::CLOCK_MONOTONIC
   RAW = Process::CLOCK_MONOTONIC_RAW
+  RUBY_MODES = {
+    "interpreter" => %w[--disable-yjit --disable-zjit],
+    "yjit" => %w[--disable-zjit --yjit],
+    "zjit" => %w[--disable-yjit --zjit]
+  }.freeze
 
-  def initialize(reference, duration, mode, directory, implementation, verbosity)
+  def initialize(reference, duration, mode, directory, implementation, verbosity, ruby_mode)
     @reference = File.expand_path(reference)
     @duration = duration
     @modes = mode == "both" ? %w[alac aac] : [mode]
     @directory = File.expand_path(directory)
     @implementation = implementation
     @verbosity = verbosity
+    @ruby_mode = ruby_mode
     @clock_start = raw - 2_000_000_000
   end
 
@@ -42,8 +48,9 @@ class PlaybackBenchmark < ReferenceRtspCheck
       end
     end
     results = []
-    commands = {"native" => [@reference], "ruby" => [RbConfig.ruby, File.join(ROOT, "bin/shairport-2")]}
-    commands.select! { |name, _| name == @implementation } unless @implementation == "both"
+    commands = {}
+    commands["native"] = [@reference] unless @implementation == "ruby"
+    commands["ruby"] = ruby_command unless @implementation == "native"
     @modes.each do |mode|
       workload = wire_packets(mode)
       commands.each do |name, command|
@@ -60,6 +67,22 @@ class PlaybackBenchmark < ReferenceRtspCheck
   end
 
   private
+
+  def ruby_command
+    options = RUBY_MODES.fetch(@ruby_mode)
+    probe = <<~RUBY_PROBE
+      enabled = []
+      enabled << "yjit" if defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled?
+      enabled << "zjit" if defined?(RubyVM::ZJIT) && RubyVM::ZJIT.enabled?
+      print enabled.empty? ? "interpreter" : enabled.join("+")
+    RUBY_PROBE
+    actual, error, status = Open3.capture3(RbConfig.ruby, *options, "-e", probe)
+    unless status.success? && actual == @ruby_mode
+      raise "Requested Ruby mode #{@ruby_mode}, but #{RbConfig.ruby} reports #{actual.inspect}: #{error}"
+    end
+
+    [RbConfig.ruby, *options, File.join(ROOT, "bin/shairport-2")]
+  end
 
   def raw
     Process.clock_gettime(RAW, :nanosecond)
@@ -227,6 +250,7 @@ class PlaybackBenchmark < ReferenceRtspCheck
       first_audio_detected_relative_to_anchor_ms: first_audio && ((first_audio - anchor) / 1_000_000.0).round(2),
       recording_started_relative_to_anchor_ms: ((recording_begin - anchor) / 1_000_000.0).round(2)
     }.merge(audio).merge(playback_statistics(log))
+    result.merge!(ruby_mode: @ruby_mode, ruby_version: RUBY_VERSION) if name == "ruby"
     puts JSON.pretty_generate(result)
     result
   rescue Exception => error
@@ -324,16 +348,18 @@ class PlaybackBenchmark < ReferenceRtspCheck
 end
 
 $stdout.sync = true
-unless (4..6).cover?(ARGV.size)
-  abort "Usage: run-private.sh REFERENCE_BINARY DURATION_SECONDS alac|aac|both OUTPUT_DIRECTORY [native|ruby|both] [VERBOSITY]"
+unless (4..7).cover?(ARGV.size)
+  abort "Usage: run-private.sh REFERENCE_BINARY DURATION_SECONDS alac|aac|both OUTPUT_DIRECTORY [native|ruby|both] [VERBOSITY] [interpreter|yjit|zjit]"
 end
-reference, duration, mode, directory, implementation, verbosity = ARGV
+reference, duration, mode, directory, implementation, verbosity, ruby_mode = ARGV
 duration = Float(duration)
 implementation ||= "both"
 verbosity = Integer(verbosity || 1)
+ruby_mode ||= "interpreter"
 abort "Expected a positive duration in seconds" unless duration.finite? && duration.positive?
 abort "Expected alac, aac or both" unless %w[alac aac both].include?(mode)
 abort "Expected native, ruby or both" unless %w[native ruby both].include?(implementation)
 abort "Expected verbosity 1 through 3" unless (1..3).cover?(verbosity)
+abort "Expected interpreter, yjit or zjit" unless PlaybackBenchmark::RUBY_MODES.key?(ruby_mode)
 abort "Reference binary is not executable" if implementation != "ruby" && !File.executable?(reference)
-PlaybackBenchmark.new(reference, duration, mode, directory, implementation, verbosity).run
+PlaybackBenchmark.new(reference, duration, mode, directory, implementation, verbosity, ruby_mode).run

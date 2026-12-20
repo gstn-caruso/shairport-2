@@ -38,6 +38,30 @@ class SharedClockMemoryTest < Minitest::Test
     assert_nil @reader.read.sample
   end
 
+  def test_reuses_an_unchanged_reading_only_after_revalidating_memory
+    @writer = Memory.create(name: @name)
+    @reader = Memory.open(name: @name)
+    sample = ClockSample.new(42, 123_456, 100, 100_000)
+    @writer.publish(sample)
+    initial = @reader.read
+    assert_same initial, @reader.read
+
+    File.open("/dev/shm#{@name}", "r+b") do |file|
+      file.pwrite([43].pack("Q"), Memory::Region.offset_of(:main))
+      assert_equal :clock_data_unavailable, @reader.read.status
+    end
+
+    changed = sample.with(master_clock_id: 43)
+    @writer.publish(changed)
+    current = @reader.read
+    assert_equal changed, current.sample
+    assert_same current, @reader.read
+
+    @writer.publish(ClockSample.new(0, 0, 0, 0))
+    assert_equal :clock_no_master, @reader.read.status
+    assert_nil @reader.read.sample
+  end
+
   def test_exclusive_creation_preserves_an_existing_owner
     @writer = Memory.create(name: @name)
     sample = ClockSample.new(42, 123, 100, 1)

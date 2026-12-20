@@ -25,6 +25,11 @@ module Shairport2
                :secondary, Record.by_value
       end
 
+      MAIN_OFFSET = Region.offset_of(:main)
+      SECONDARY_OFFSET = Region.offset_of(:secondary)
+      RECORD_SIZE = Record.size
+      UNAVAILABLE_READING = ClockReading.new(:clock_data_unavailable, nil)
+
       def self.create(name: DEFAULT_NAME)
         flags = Fcntl::O_RDWR | Fcntl::O_CREAT | Fcntl::O_EXCL | NativeMemory::O_CLOEXEC
         fd = NativeMemory.check(NativeMemory.shm_open(name, flags, 0o600),
@@ -65,6 +70,7 @@ module Shairport2
         @pointer = pointer
         @owned_name = name
         @mutex = Mutex.new
+        @last_snapshot = @last_reading = nil
       end
       private_class_method :new
 
@@ -73,6 +79,7 @@ module Shairport2
           return unless @pointer
 
           pointer, @pointer = @pointer, nil
+          @last_snapshot = @last_reading = nil
           begin
             NativeMemory.check(NativeMemory.munmap(pointer, Region.size), "munmap shared memory")
           ensure
@@ -83,23 +90,19 @@ module Shairport2
       end
 
       def version
-        snapshot&.first || 0
+        @mutex.synchronize { snapshot&.unpack1("S") || 0 }
       end
 
       def read
-        version, sample = snapshot
-        status = if version.nil?
-                   :clock_data_unavailable
-                 elsif version.zero?
-                   :clock_service_unavailable
-                 elsif version != VERSION
-                   :clock_version_mismatch
-                 elsif sample.master_clock_id.zero?
-                   :clock_no_master
-                 else
-                   :clock_ok
-                 end
-        ClockReading.new(status: status, sample: status == :clock_ok ? sample : nil)
+        @mutex.synchronize do
+          bytes = snapshot
+          return UNAVAILABLE_READING unless bytes
+          return @last_reading if bytes == @last_snapshot
+
+          reading = decode_reading(bytes)
+          @last_snapshot = bytes
+          @last_reading = reading
+        end
       end
 
       def publish(sample)
@@ -107,9 +110,9 @@ module Shairport2
           raise IOError, "shared memory is not open for publication" unless @pointer && @owned_name
 
           bytes = sample.deconstruct.pack("Q4")
-          @pointer.put_bytes(Region.offset_of(:main), bytes)
+          @pointer.put_bytes(MAIN_OFFSET, bytes)
           Native::MemoryFence.synchronize
-          @pointer.put_bytes(Region.offset_of(:secondary), bytes)
+          @pointer.put_bytes(SECONDARY_OFFSET, bytes)
           Native::MemoryFence.synchronize
         end
         sample
@@ -118,24 +121,31 @@ module Shairport2
       private
 
       def snapshot
-        @mutex.synchronize do
-          return unless @pointer
+        return unless @pointer
 
-          # NQPTP writes the secondary record strictly after the primary. Read the
-          # primary first with the same full memory-ordering barrier as its C reader.
-          9.times do
-            Native::MemoryFence.synchronize
-            first = @pointer.get_bytes(0, Region.size)
-            Native::MemoryFence.synchronize
-            second = @pointer.get_bytes(Region.offset_of(:secondary), Record.size)
-            main = first.byteslice(Region.offset_of(:main), Record.size)
-            if main == second
-              return [first.unpack1("S"), ClockSample.new(*main.unpack("Q4"))]
-            end
-            sleep 0.000002
-          end
+        # Always revalidate the primary and secondary with the reference's
+        # memory-ordering barriers, even when the decoded sample is cached.
+        9.times do
+          Native::MemoryFence.synchronize
+          first = @pointer.get_bytes(0, SECONDARY_OFFSET)
+          Native::MemoryFence.synchronize
+          second = @pointer.get_bytes(SECONDARY_OFFSET, RECORD_SIZE)
+          return first if first.byteslice(MAIN_OFFSET, RECORD_SIZE) == second
+
+          sleep 0.000002
         end
         nil
+      end
+
+      def decode_reading(bytes)
+        version = bytes.unpack1("S")
+        return ClockReading.new(:clock_service_unavailable, nil) if version.zero?
+        return ClockReading.new(:clock_version_mismatch, nil) if version != VERSION
+
+        fields = bytes.unpack("Q4", offset: MAIN_OFFSET)
+        return ClockReading.new(:clock_no_master, nil) if fields.first.zero?
+
+        ClockReading.new(:clock_ok, ClockSample.new(*fields))
       end
     end
   end

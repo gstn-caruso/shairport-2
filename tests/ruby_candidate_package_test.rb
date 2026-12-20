@@ -102,6 +102,13 @@ class CandidatePackageTest
   end
 
   def assert_deb
+    ruby = staged("#{@prefix}/lib/#{NAME}/runtime/bin/ruby")
+    env = { "RUBYOPT" => nil, "RUBYLIB" => nil, "RUBY_YJIT_ENABLE" => nil, "RUBY_ZJIT_ENABLE" => nil }
+    mode = capture(ruby, "-e", "print defined?(RubyVM::YJIT) && !RubyVM::YJIT.enabled? && !defined?(RubyVM::ZJIT)", env: env)
+    assert(mode == "true", "The private Ruby must support optional YJIT and default to the interpreter")
+    mode = capture(ruby, "-e", "print RubyVM::YJIT.enabled?", env: env.merge("RUBY_YJIT_ENABLE" => "1"))
+    assert(mode == "true", "The packaged runtime could not enable YJIT")
+
     %w[Package Version Architecture].zip([NAME, @version, "amd64"]).each do |field, expected|
       assert(capture("dpkg-deb", "-f", @package, field) == expected, "Incorrect Debian metadata #{field}")
     end
@@ -113,8 +120,9 @@ class CandidatePackageTest
     assert(dependencies.include?("pulseaudio | pipewire-pulse"), "Missing PulseAudio-compatible server dependency")
     dependency_names = dependencies.split(", ").map { |dependency| dependency.split(/[ (]/, 2).first }
     assert(dependency_names.none? { |name| name.start_with?("ruby", "libruby") }, "The package depends on a system Ruby")
+    assert(dependency_names.none? { |name| %w[rustc cargo].include?(name) }, "The package depends on a build-time Rust compiler")
     licenses = staged("#{@prefix}/lib/#{NAME}/runtime/share/doc/ruby")
-    assert(%w[COPYING BSDL].all? { |name| File.file?("#{licenses}/#{name}") }, "Private Ruby licenses are missing")
+    assert(%w[COPYING BSDL RUST-LICENSES].all? { |name| File.file?("#{licenses}/#{name}") }, "Private Ruby and YJIT licenses are missing")
     digest = File.read("#{@package}.sha256")
     expected = "#{Digest::SHA256.file(@package).hexdigest}  #{File.basename(@package)}\n"
     assert(digest == expected, "Package checksum mismatch")

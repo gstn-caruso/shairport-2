@@ -163,7 +163,7 @@ The [candidate CI job](.github/workflows/receiver.yml) builds an isolated Ubuntu
 26.04 amd64 package with the pinned private Ruby runtime, locked gems and the
 native accessor. It publishes a separate `shairport-2-ruby-candidate` artifact for
 parity testing. To build the same artifact on Ubuntu with the job's build
-and integration dependencies installed:
+and integration dependencies installed (including `rustc` for YJIT):
 
 ```sh
 JOBS=2 scripts/build-ruby-candidate-runtime.sh build/ruby-candidate/runtime-build
@@ -185,6 +185,25 @@ configuration at `/etc/shairport-2.conf` and installation leaves that file
 intact. Services require explicit activation. Stop the existing receiver and
 companion before starting the candidate pair, since both use the same timing
 ports and SMI10 shared memory.
+
+The private Ruby runtime supports optional YJIT compilation and uses the
+interpreter by default. On the development host, YJIT reduced receiver CPU
+by a further 21–23% against the optimized interpreter, with an 11–14%
+increase in sampled mean RSS in the 20-second synthetic playback benchmark.
+For a running candidate receiver, use `systemctl --user edit
+shairport-2-ruby-candidate.service` and add this service override to opt in:
+
+```ini
+[Service]
+Environment=RUBY_YJIT_ENABLE=1
+```
+
+Restart the candidate receiver to apply the change. Set the environment value
+to `0` to return to the interpreter. For a command-line start, pass
+`RUBY_YJIT_ENABLE=1` in the receiver's environment. Rust is required to build
+the private runtime; the installed candidate contains the compiled YJIT.
+See the [performance benchmarks](test/performance/README.md) and migration
+plan for workload details and remaining device measurements.
 
 For a source candidate installation, stage the `/usr/local` prefix and inspect
 the resulting files before copying them into that prefix:

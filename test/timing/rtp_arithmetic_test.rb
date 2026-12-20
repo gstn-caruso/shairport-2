@@ -23,4 +23,15 @@ class RtpArithmeticTest < Minitest::Test
     assert_equal(-1, Arithmetic.time_difference((1 << 64) - 1, 0))
     assert_equal 1, Arithmetic.time_difference(0, (1 << 64) - 1)
   end
+
+  def test_time_difference_handles_the_signed_boundary_and_multiple_wraps
+    sign = 1 << 63
+    wrap = 1 << 64
+    assert_equal sign - 1, Arithmetic.time_difference(sign - 1, 0)
+    assert_equal(-sign, Arithmetic.time_difference(sign, 0))
+    assert_equal(-sign, Arithmetic.time_difference(0, sign))
+    assert_equal sign - 1, Arithmetic.time_difference(0, sign + 1)
+    assert_equal 7, Arithmetic.time_difference(3 * wrap + 7, 0)
+    assert_equal(-7, Arithmetic.time_difference(0, 3 * wrap + 7))
+  end
 end

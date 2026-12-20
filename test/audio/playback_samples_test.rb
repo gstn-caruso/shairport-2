@@ -76,6 +76,33 @@ class PlaybackSamplesTest < Minitest::Test
     end
   end
 
+  def test_vernier_preserves_signed_interpolation_at_integer_boundaries
+    samples = [-(1 << 31), -1, 0, 1, (1 << 31) - 1, -0x12345678, 0x12345678, -257]
+    [2, 6, 8].each do |channels|
+      frames = Array.new(103) do |index|
+        Array.new(channels) { |channel| samples[(index + channel * 3) % samples.size] }
+      end
+      [-20, -1, 1, 20].each do |delta|
+        output_frames = frames.size + delta
+        one = 1 << 32
+        step = one * (frames.size - 1) / (output_frames - 1)
+        expected = Array.new(output_frames) do |index|
+          position = index * step
+          before = [position >> 32, frames.size - 1].min
+          after = [before + 1, frames.size - 1].min
+          weight = position & (one - 1)
+          frames[before].zip(frames[after]).map do |left, right|
+            numerator = left * (one - weight) + right * weight
+            numerator.negative? ? -(-numerator / one) : numerator / one
+          end
+        end.flatten
+        audio = native_audio(frames.flatten, channels, 32)
+        result = encode(audio, style: :vernier, delta: delta)
+        assert_equal expected, result.bytes.unpack("l<*"), "#{channels} channels, delta=#{delta}"
+      end
+    end
+  end
+
   def test_empty_and_incoherent_audio_clear_prepared_samples
     samples = Audio::PlaybackSamples.new(choose: ->(_frames) { 1 })
     encoder = Audio::PcmEncoder.new(random: -> { 0 })
