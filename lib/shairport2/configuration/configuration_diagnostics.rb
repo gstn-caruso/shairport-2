@@ -4,8 +4,11 @@ module Shairport2
   ConfigurationDiagnostic = Data.define(:kind, :message)
 
   class ConfigurationDiagnostics
+    attr_writer :verbosity
+
     def initialize
       @entries = []
+      @verbosity = 0
     end
 
     def warning(message)
@@ -14,6 +17,10 @@ module Shairport2
 
     def notice(message)
       record(:notice, message)
+    end
+
+    def debug(level, message)
+      record(:debug, message) if level <= @verbosity
     end
 
     def entries

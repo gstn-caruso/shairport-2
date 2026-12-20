@@ -137,14 +137,67 @@ Production C++26 code lives in `src/`, tests in `tests/`, the timing companion i
 
 The [Ruby migration](RUBY_MIGRATION.md) uses Ruby 4.0.10, Bundler, Minitest and
 Rake. Migrated code lives in `lib/` and its tests in `test/`. From the repository
-root, with the pinned Ruby installed, run the Ruby suite. Configuration tests
-also require libconfig with SONAME `libconfig.so.15`, its development headers,
-and a C compiler (`cc`) for the ABI check.
+root, with the pinned Ruby installed, run the Ruby suite. The migration uses
+libconfig (SONAME `libconfig.so.15` or `libconfig.so.11`), libplist, PulseAudio, FFmpeg, Avahi via
+D-Bus, and Linux shared memory/libatomic. The native ABI and audio tests require
+matching development headers, `pkg-config`, a C compiler (`cc`), and the
+`ffmpeg`/`ffprobe` commands.
 
 ```sh
 bundle install
+bundle exec rake native
 bundle exec rake test
+bundle exec bin/shairport-2 --version
+bundle exec bin/shairport-2 --check-config --config scripts/shairport-2.conf
 ```
+
+The Ruby candidate receiver and companion entry points live in `bin/`.
+Use isolated ports, service names, sinks and shared-memory objects when testing
+alongside the reference. The FFmpeg native accessor is built locally by the
+`native` task. Both C++ and Ruby implementations are retained during parity verification.
+The production service and package entry points still use C++.
+
+### Ruby candidate package
+
+The [candidate CI job](.github/workflows/receiver.yml) builds an isolated Ubuntu
+26.04 amd64 package with the pinned private Ruby runtime, locked gems and the
+native accessor. It publishes a separate `shairport-2-ruby-candidate` artifact for
+parity testing. To build the same artifact on Ubuntu with the job's build
+and integration dependencies installed:
+
+```sh
+JOBS=2 scripts/build-ruby-candidate-runtime.sh build/ruby-candidate/runtime-build
+runtime="$PWD/build/ruby-candidate/runtime-build/runtime-root"
+PATH="$runtime/bin:$PATH" BUNDLE_FROZEN=true ruby -S bundle install
+PATH="$runtime/bin:$PATH" ruby -S bundle exec rake native
+export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+"$runtime/bin/ruby" scripts/package-ruby-candidate.rb --runtime "$runtime" \
+  --stage build/ruby-candidate/stage --deb build/ruby-candidate/packages
+"$runtime/bin/ruby" tests/ruby_candidate_package_test.rb \
+  --root build/ruby-candidate/stage \
+  --package "build/ruby-candidate/packages/shairport-2-ruby-candidate_$(cat VERSION)_amd64.deb"
+```
+
+The candidate package provides `shairport-2-ruby-candidate` and
+`shairport-2-nqptp-ruby-candidate`, dedicated system and user service units and
+`/etc/shairport-2-ruby-candidate.conf.sample`. It uses the existing receiver
+configuration at `/etc/shairport-2.conf` and installation leaves that file
+intact. Services require explicit activation. Stop the existing receiver and
+companion before starting the candidate pair, since both use the same timing
+ports and SMI10 shared memory.
+
+For a source candidate installation, stage the `/usr/local` prefix and inspect
+the resulting files before copying them into that prefix:
+
+```sh
+"$runtime/bin/ruby" scripts/package-ruby-candidate.rb --runtime "$runtime" \
+  --stage build/ruby-candidate/source-stage --prefix /usr/local
+```
+
+Use `--offline` when the runtime gems are cached. The staged tree contains the
+candidate commands, libraries and service files. The source installer
+`./user-service-install.sh --ruby-candidate --dry-run` previews user-service
+setup after the staged files are installed.
 
 CI runs Release, ASan+UBSan and TSan on AMD64, including installation and package
 checks. Real-device playback, Home pairing and multiroom synchronization need

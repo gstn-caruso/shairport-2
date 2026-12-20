@@ -36,3 +36,6 @@ node_modules/
 # IntelliJ/JetBrains
 .idea/
 *.log
+
+# Ruby FFmpeg ABI accessor built from local development headers
+/lib/shairport2/native/ffmpeg_accessors.so

@@ -7,8 +7,9 @@ module Shairport2
     module LibConfig
       extend FFI::Library
 
-      # The public config_t layout is specific to this libconfig ABI.
-      ffi_lib "libconfig.so.15"
+      # The public config_t layout and setting header offsets match libconfig
+      # 1.7.3 (Ubuntu 26.04) and 1.8.3 (Arch). Load only the verified SONAMEs.
+      ffi_lib ENV["SHAIRPORT2_LIBCONFIG_LIBRARY"] || %w[libconfig.so.15 libconfig.so.11]
 
       class Config < FFI::Struct
         layout :root, :pointer,

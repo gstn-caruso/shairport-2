@@ -1,0 +1,10 @@
+#!/usr/bin/env ruby
+
+require_relative "../lib/shairport2"
+
+version = Shairport2::ProgramVersion.for_source_tree(File.expand_path("..", __dir__),
+                                                    sysconfdir: ENV.fetch("SHAIRPORT2_SYSCONFDIR", "/etc"))
+application = Shairport2::ReceiverApplication.new
+command = Shairport2::ReceiverCommand.new(version: version, environment: Shairport2::SystemEnvironment.new(version: version),
+                                          application: application.method(:run))
+exit command.run(ARGV)

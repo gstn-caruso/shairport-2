@@ -1,0 +1,7 @@
+#!/usr/bin/env ruby
+# SPDX-License-Identifier: GPL-2.0-only
+
+require_relative "../lib/shairport2/timing/companion_application"
+
+version = File.read(File.expand_path("../VERSION", __dir__)).strip
+exit Shairport2::Timing::CompanionApplication.new(version: version).run(ARGV)

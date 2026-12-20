@@ -152,6 +152,108 @@ jobs:
           name: ctest-${{ matrix.platform.architecture }}-${{ matrix.build }}-${{ github.sha }}
           path: build/cmake/Testing/Temporary/
           if-no-files-found: ignore
+  ruby-candidate:
+    name: Verify Ruby candidate / AMD64
+    needs: plan
+    if: always() && (needs.plan.result == 'success' || needs.plan.result == 'skipped')
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 45
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install Ruby build, native ABI and integration test dependencies
+        run: |
+          printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+          chmod 755 /usr/sbin/policy-rc.d
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential autoconf bison curl ca-certificates git passwd util-linux xz-utils pkg-config dpkg-dev file libssl-dev zlib1g-dev libyaml-dev libgmp-dev libffi-dev libreadline-dev libncurses-dev libgdbm-dev libcrypt-dev libconfig-dev libplist-dev libplist-utils libsodium-dev libgcrypt20-dev libpulse-dev libavutil-dev libavcodec-dev libavformat-dev libswresample-dev libatomic1 xxd systemd ffmpeg dbus-daemon pipewire pipewire-pulse wireplumber pulseaudio-utils avahi-daemon
+      - name: Check out source
+        uses: actions/checkout@v6
+      - name: Use the planned package version
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          if [ -n "$RELEASE_VERSION" ]; then
+            printf '%s\n' "$RELEASE_VERSION" > VERSION
+          fi
+      - name: Prepare an unprivileged test user
+        run: |
+          useradd --create-home --shell /bin/sh candidate-test
+          chown -R candidate-test:candidate-test "$GITHUB_WORKSPACE"
+      - name: Build the pinned private Ruby runtime
+        run: |
+          runuser -u candidate-test -- env JOBS=2 scripts/build-ruby-candidate-runtime.sh build/ruby-candidate/runtime-build
+      - name: Install locked gems and build native accessor
+        run: |
+          runtime="$PWD/build/ruby-candidate/runtime-build/runtime-root"
+          runuser -u candidate-test -- env PATH="$runtime/bin:/usr/bin:/bin" BUNDLE_PATH="$PWD/build/ruby-candidate/test-gems" BUNDLE_FROZEN=true sh -c 'ruby -S bundle install && ruby -S bundle exec rake native'
+      - name: Run Ruby unit and integration tests
+        run: |
+          runtime="$PWD/build/ruby-candidate/runtime-build/runtime-root"
+          runuser -u candidate-test -- env PATH="$runtime/bin:/usr/bin:/bin" BUNDLE_PATH="$PWD/build/ruby-candidate/test-gems" BUNDLE_FROZEN=true ruby -S bundle exec rake test
+      - name: Verify playback against a private native PulseAudio daemon
+        run: |
+          runtime="$PWD/build/ruby-candidate/runtime-build/runtime-root"
+          pulse_root="$PWD/build/ruby-candidate/native-pulse"
+          mkdir -p "$pulse_root/runtime"
+          (
+            cd "$pulse_root"
+            apt-get download pulseaudio libltdl7 libtdb1 liborc-0.4-0t64 libwrap0
+            for package in ./*.deb; do dpkg-deb -x "$package" runtime; done
+          )
+          multiarch=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
+          modules=$(find "$pulse_root/runtime/usr/lib" -type d -path '*/pulse-*/modules' -print -quit)
+          test -n "$modules"
+          cat > "$pulse_root/pulseaudio-wrapper" <<EOF
+          #!/bin/sh
+          set -eu
+          export LD_LIBRARY_PATH="$pulse_root/runtime/usr/lib/$multiarch/pulseaudio:$pulse_root/runtime/usr/lib/$multiarch:$modules"
+          exec "$pulse_root/runtime/usr/bin/pulseaudio" --dl-search-path="$modules" "\$@"
+          EOF
+          chmod 755 "$pulse_root/pulseaudio-wrapper"
+          runuser -u candidate-test -- env PATH="$runtime/bin:/usr/bin:/bin" BUNDLE_PATH="$PWD/build/ruby-candidate/test-gems" BUNDLE_FROZEN=true SHAIRPORT2_TEST_PULSEAUDIO="$pulse_root/pulseaudio-wrapper" sh -c 'ruby -S bundle exec rake test TEST=test/application/runtime_playback_test.rb && ruby -S bundle exec rake test TEST=test/audio/pulse_output_integration_test.rb'
+      - name: Build and verify the isolated candidate Debian package
+        run: |
+          runtime="$PWD/build/ruby-candidate/runtime-build/runtime-root"
+          package="$PWD/build/ruby-candidate/packages/shairport-2-ruby-candidate_$(cat VERSION)_amd64.deb"
+          source_epoch=$(runuser -u candidate-test -- git show -s --format=%ct HEAD)
+          runuser -u candidate-test -- env SOURCE_DATE_EPOCH="$source_epoch" "$runtime/bin/ruby" scripts/package-ruby-candidate.rb --runtime "$runtime" --stage build/ruby-candidate/stage --deb build/ruby-candidate/packages
+          runuser -u candidate-test -- dpkg-deb -x "$package" build/ruby-candidate/package-check
+          runuser -u candidate-test -- "$runtime/bin/ruby" tests/ruby_candidate_package_test.rb --root build/ruby-candidate/package-check --package "$package"
+          runuser -u candidate-test -- env SOURCE_DATE_EPOCH="$source_epoch" dpkg-deb --build --root-owner-group build/ruby-candidate/stage build/ruby-candidate/package-rebuild.deb
+          cmp "$package" build/ruby-candidate/package-rebuild.deb
+      - name: Verify installation and removal without activating services
+        run: |
+          test ! -e /etc/shairport-2.conf
+          printf '# existing receiver configuration\n' > /etc/shairport-2.conf
+          sha256sum /etc/shairport-2.conf > /tmp/receiver-config.sha256
+          package="$PWD/build/ruby-candidate/packages/shairport-2-ruby-candidate_$(cat VERSION)_amd64.deb"
+          apt-get install -y --no-install-recommends "$package"
+          sha256sum -c /tmp/receiver-config.sha256
+          test ! -x /usr/bin/ruby
+          test ! -e /usr/bin/shairport-2
+          test ! -e /usr/bin/shairport-2-nqptp
+          test ! -e /usr/lib/systemd/user/shairport-2.service
+          test ! -e /usr/lib/systemd/system/shairport-2-nqptp.service
+          test -z "$(find /etc/systemd -type l -name '*ruby-candidate.service' -print)"
+          runuser -u candidate-test -- env PATH=/usr/bin:/bin shairport-2-ruby-candidate --version | grep -F "$(cat VERSION)-AirPlay2-"
+          runuser -u candidate-test -- env PATH=/usr/bin:/bin shairport-2-ruby-candidate --check-config --config /etc/shairport-2-ruby-candidate.conf.sample
+          runuser -u candidate-test -- env PATH=/usr/bin:/bin shairport-2-nqptp-ruby-candidate --version | grep -F 'Shared Memory Interface smi10'
+          runuser -u candidate-test -- env XDG_CONFIG_HOME=/tmp/candidate-user-service ./user-service-install.sh --ruby-candidate --dry-run | grep -F '/usr/lib/systemd/user/shairport-2-ruby-candidate.service'
+          test ! -e /tmp/candidate-user-service
+          dpkg -r shairport-2-ruby-candidate
+          test ! -e /usr/bin/shairport-2-ruby-candidate
+          test ! -e /usr/bin/shairport-2-nqptp-ruby-candidate
+          test ! -e /usr/lib/shairport-2-ruby-candidate/runtime/bin/ruby
+          test ! -e /etc/shairport-2-ruby-candidate.conf.sample
+          sha256sum -c /tmp/receiver-config.sha256
+      - name: Upload candidate package for parity testing
+        uses: actions/upload-artifact@v6
+        with:
+          name: ruby-candidate-deb-ubuntu-26.04-amd64-${{ github.sha }}
+          path: build/ruby-candidate/packages/*
+          if-no-files-found: error
   release-policy:
     name: Validate release automation
     runs-on: ubuntu-24.04
