@@ -12,6 +12,7 @@ public:
   virtual ~ParameterVolumePort() = default;
   virtual AirPlayVolume suggestedVolume() = 0;
   virtual void acceptVolume(AirPlayVolume volume) = 0;
+  virtual void acceptWireVolume(const char *value) { acceptVolume(AirPlayVolume::fromWireParameter(value)); }
 };
 
 export enum class ParameterContent { metadata, image, text, unknown, missing };

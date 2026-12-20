@@ -112,6 +112,7 @@ struct ConfigurationValues {
   const char *pa_server{};
   const char *pa_sink{};
   const char *pa_application_name{};
+  int pa_sync_master_volume{1};
   uint64_t six_channel_layout{};
   uint64_t eight_channel_layout{};
   int mixdown_enable{};
@@ -769,6 +770,7 @@ void load_pulseaudio_settings() {
     if (config_lookup_non_empty_string(config.cfg, "pulseaudio.sink", &str)) {
       config.pa_sink = (char *)str;
     }
+    config_set_lookup_bool(config.cfg, "pulseaudio.sync_master_volume", &config.pa_sync_master_volume);
   }
 
 }
@@ -1657,6 +1659,7 @@ ReceiverSettings finish() {
   if (config.pa_server) settings.audio_.pa_server = config.pa_server;
   if (config.pa_sink) settings.audio_.pa_sink = config.pa_sink;
   if (config.pa_application_name) settings.audio_.pa_application_name = config.pa_application_name;
+  settings.audio_.pa_sync_master_volume = config.pa_sync_master_volume;
   settings.audio_.six_channel_layout = config.six_channel_layout;
   settings.audio_.eight_channel_layout = config.eight_channel_layout;
   settings.audio_.mixdown_enable = config.mixdown_enable;

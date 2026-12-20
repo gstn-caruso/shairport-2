@@ -39,7 +39,19 @@ TEST_F(ConfigurationLoaderTest, DefaultsPreserveNetworkAudioVolumeAndSessionValu
   EXPECT_DOUBLE_EQ(settings->session().active_state_timeout, 10);
   EXPECT_EQ(settings->audio().output_channel_mapping_enable, 1);
   EXPECT_EQ(settings->audio().mixdown_enable, 1);
+  EXPECT_EQ(settings->audio().pa_sync_master_volume, 1);
   EXPECT_STREQ(settings->network().airplay_device_id.c_str(), "00:00:00:00:00:00");
+}
+
+TEST_F(ConfigurationLoaderTest, MasterVolumeSyncCanBeDisabledExplicitly) {
+  auto disabled = load(R"(pulseaudio = { sync_master_volume = "no"; };)");
+  ASSERT_TRUE(disabled);
+  EXPECT_EQ(disabled->audio().pa_sync_master_volume, 0);
+  auto enabled = load(R"(pulseaudio = { sync_master_volume = "yes"; };)");
+  ASSERT_TRUE(enabled);
+  EXPECT_EQ(enabled->audio().pa_sync_master_volume, 1);
+  EXPECT_FALSE(load(R"(pulseaudio = { sync_master_volume = "invalid"; };)"));
+  EXPECT_FALSE(load(R"(pulseaudio = { sync_master_volume = 1; };)"));
 }
 
 TEST_F(ConfigurationLoaderTest, FullConfigurationPreservesAcceptedSettingsAndOwnedStrings) {
@@ -135,6 +147,7 @@ TEST_F(ConfigurationLoaderTest, MissingExplicitFileFailsWhileMissingDefaultUsesD
   ASSERT_TRUE(defaults);
   EXPECT_FALSE(defaults->network().realPath);
   EXPECT_EQ(defaults->network().port, 7000);
+  EXPECT_EQ(defaults->audio().pa_sync_master_volume, 1);
 }
 
 TEST_F(ConfigurationLoaderTest, UnreadableExplicitAndDefaultFilesAreBothRejected) {

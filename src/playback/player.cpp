@@ -32,6 +32,7 @@
 #include "audio/format/audio_format.hpp"
 #include "audio/output/audio_player_adapter.hpp"
 #include "audio/output/output_setup.hpp"
+#include "audio/output/pulse_master_volume.hpp"
 #include "packets/retransmission_planner.hpp"
 #include "playback/statistics_formatter.hpp"
 #include "volume/volume_runtime.hpp"
@@ -520,6 +521,9 @@ static std::optional<QueuedAudioPacket> buffer_get_frame(rtsp_conn_info *conn,
 static void applyAndRememberSessionVolume(AirPlayVolume level, SessionState &session);
 
 AirPlayVolume suggestedSessionVolume(const SessionState *session) {
+  if (pulseMasterVolumeEnabled()) {
+    if (const auto master = pulseMasterVolume()) return *master;
+  }
   return session ? session->volumeControl.suggestedLevel(sharedVolumeLevel) : sharedVolumeLevel.current();
 }
 
@@ -672,7 +676,9 @@ void *player_thread_func(void *arg) {
   // if not already set, set the volume to the pending_airplay_volume, if any, or otherwise to the
   // suggested volume.
 
-  const auto initialVolume = suggestedSessionVolume(conn);
+  const auto initialVolume = pulseMasterVolumeEnabled()
+      ? conn->volumeControl.rememberedLevel().value_or(suggestedSessionVolume(conn))
+      : suggestedSessionVolume(conn);
   debug(2, "Set initial volume to %.6f.", initialVolume.value());
   applyAndRememberSessionVolume(initialVolume, *conn);
 
@@ -987,6 +993,14 @@ void *player_thread_func(void *arg) {
 }
 
 static void applyVolumePlan(AirPlayVolume level, rtsp_conn_info *conn) {
+  if (pulseMasterVolumeEnabled()) {
+    if (setPulseMasterVolume(level))
+      conn->volumeControl.rememberLevel(level);
+    else
+      warn("Could not set the PulseAudio master volume.");
+    conn->volumeControl.apply({.gainFixed16 = FixedGain16::unity(), .unmute = true}, false);
+    return;
+  }
   VolumeSettings settings;
   switch (config.volume_control_profile) {
   case VCP_standard: settings.profile = VolumeProfile::standard; break;

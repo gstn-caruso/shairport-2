@@ -28,8 +28,10 @@
 // http://stackoverflow.com/questions/29977651/how-can-the-pulseaudio-asynchronous-library-be-used-to-play-raw-pcm-data
 
 #include "audio/output/audio.h"
+#include "audio/output/pulse_master_volume.hpp"
 #include "runtime/common.h"
 #include <algorithm>
+#include <mutex>
 #include <errno.h>
 #include <pthread.h>
 #include <pulse/pulseaudio.h>
@@ -63,6 +65,128 @@ static bool mainloop_started = false;
 static int32_t current_encoded_output_format = 0;
 const char *default_channel_layouts = NULL;
 static PcmOutputQueue output_queue;
+
+bool pulseMasterVolumeEnabled() {
+  return config.pa_sync_master_volume && !config.ignore_volume_control;
+}
+
+namespace {
+std::mutex masterVolumeMutex;
+
+struct MasterSink {
+  uint32_t index = PA_INVALID_INDEX;
+  pa_cvolume volume{};
+  bool muted = false;
+};
+
+// The caller holds the threaded mainloop lock. Wait for completion before
+// releasing callback storage, including when the audio server disconnects.
+bool waitForOperation(pa_operation *operation) {
+  if (!operation) return false;
+  pa_operation_set_state_callback(operation, [](pa_operation *, void *) {
+    pa_threaded_mainloop_signal(mainloop, 0);
+  }, nullptr);
+  while (pa_operation_get_state(operation) == PA_OPERATION_RUNNING &&
+         pa_context_get_state(context) == PA_CONTEXT_READY)
+    pa_threaded_mainloop_wait(mainloop);
+  const bool completed = pa_operation_get_state(operation) == PA_OPERATION_DONE;
+  pa_operation_set_state_callback(operation, nullptr, nullptr);
+  if (!completed) pa_operation_cancel(operation);
+  pa_operation_unref(operation);
+  return completed;
+}
+
+void readSinkInfo(pa_context *, const pa_sink_info *info, int eol, void *userdata) {
+  if (info && !eol) {
+    auto &sink = *static_cast<MasterSink *>(userdata);
+    sink = {info->index, info->volume, info->mute != 0};
+  }
+  if (eol) pa_threaded_mainloop_signal(mainloop, 0);
+}
+
+void readDefaultSink(pa_context *, const pa_server_info *info, void *userdata) {
+  if (info && info->default_sink_name)
+    *static_cast<char **>(userdata) = strdup(info->default_sink_name);
+  pa_threaded_mainloop_signal(mainloop, 0);
+}
+
+MasterSink masterSink() {
+  MasterSink sink;
+  if (config.pa_sink) {
+    const auto index = stream && pa_stream_get_state(stream) == PA_STREAM_READY
+                           ? pa_stream_get_device_index(stream) : PA_INVALID_INDEX;
+    auto *operation = index == PA_INVALID_INDEX
+        ? pa_context_get_sink_info_by_name(context, config.pa_sink, readSinkInfo, &sink)
+        : pa_context_get_sink_info_by_index(context, index, readSinkInfo, &sink);
+    waitForOperation(operation);
+  } else {
+    char *name = nullptr;
+    waitForOperation(pa_context_get_server_info(context, readDefaultSink, &name));
+    if (name) {
+      waitForOperation(pa_context_get_sink_info_by_name(context, name, readSinkInfo, &sink));
+      free(name);
+    }
+  }
+  return sink;
+}
+
+void masterVolumeSuccess(pa_context *, int success, void *userdata) {
+  *static_cast<bool *>(userdata) = success != 0;
+  pa_threaded_mainloop_signal(mainloop, 0);
+}
+
+template <typename Action> auto withMasterSink(Action action) {
+  using Result = decltype(action(MasterSink{}));
+  Result result{};
+  int previousState;
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &previousState);
+  {
+    std::lock_guard lock(masterVolumeMutex);
+    if (mainloop && context) {
+      pa_threaded_mainloop_lock(mainloop);
+      if (pa_context_get_state(context) == PA_CONTEXT_READY) {
+        const auto sink = masterSink();
+        if (sink.index != PA_INVALID_INDEX && pa_cvolume_valid(&sink.volume))
+          result = action(sink);
+      }
+      pa_threaded_mainloop_unlock(mainloop);
+    }
+  }
+  pthread_setcancelstate(previousState, nullptr);
+  return result;
+}
+}
+
+std::optional<AirPlayVolume> pulseMasterVolume() {
+  return withMasterSink([](const MasterSink &sink) -> std::optional<AirPlayVolume> {
+    if (sink.muted) return AirPlayVolume{-144};
+    const double fraction = std::min(pa_cvolume_max(&sink.volume), PA_VOLUME_NORM) /
+                            static_cast<double>(PA_VOLUME_NORM);
+    return AirPlayVolume::fromUnitLevel(fraction);
+  });
+}
+
+bool setPulseMasterVolume(AirPlayVolume level) {
+  if (!level.isMute() && !level.isPlayable()) return false;
+  return withMasterSink([level](MasterSink sink) {
+    if (!level.isMute()) {
+      const auto target = static_cast<pa_volume_t>(std::lround(level.unitLevel() * PA_VOLUME_NORM));
+      if (target != pa_cvolume_max(&sink.volume)) {
+        pa_cvolume_scale(&sink.volume, target);
+        bool success = false;
+        if (!waitForOperation(pa_context_set_sink_volume_by_index(context, sink.index, &sink.volume,
+                                                                  masterVolumeSuccess, &success)) || !success)
+          return false;
+      }
+    }
+    if (sink.muted != level.isMute()) {
+      bool success = false;
+      return waitForOperation(pa_context_set_sink_mute_by_index(context, sink.index, level.isMute(),
+                                                              masterVolumeSuccess, &success)) && success;
+    }
+    return true;
+  });
+}
 
 // use an SPS_FORMAT_... to find an entry in the format_lookup table or return NULL
 static pa_sps_t *sps_format_lookup(sps_format_t to_find) {
@@ -421,16 +545,25 @@ static int configure(int32_t requested_encoded_format, char **resulting_channel_
         PA_STREAM_START_CORKED | PA_STREAM_INTERPOLATE_TIMING | PA_STREAM_NOT_MONOTONIC |
         PA_STREAM_AUTO_TIMING_UPDATE | PA_STREAM_ADJUST_LATENCY);
 
+    pa_cvolume unityVolume;
+    const pa_cvolume *initialVolume = nullptr;
+    if (pulseMasterVolumeEnabled()) {
+      pa_cvolume_set(&unityVolume, sample_specifications.channels, PA_VOLUME_NORM);
+      initialVolume = &unityVolume;
+      stream_flags = static_cast<pa_stream_flags_t>(stream_flags | PA_STREAM_START_UNMUTED |
+                                                    PA_STREAM_RELATIVE_VOLUME);
+    }
+
     int connect_result;
 
     if (config.pa_sink) {
       // Connect stream to the sink specified in the config
       connect_result = pa_stream_connect_playback(stream, config.pa_sink, &buffer_attr,
-                                                  stream_flags, NULL, NULL);
+                                                  stream_flags, initialVolume, NULL);
     } else {
       // Connect stream to the default audio output sink
       connect_result =
-          pa_stream_connect_playback(stream, NULL, &buffer_attr, stream_flags, NULL, NULL);
+          pa_stream_connect_playback(stream, NULL, &buffer_attr, stream_flags, initialVolume, NULL);
     }
 
     if (connect_result != 0)

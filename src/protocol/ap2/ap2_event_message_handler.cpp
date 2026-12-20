@@ -84,6 +84,20 @@ ssize_t ap2_event_port_post_command(rtsp_conn_info *conn,plist_t command) {
   return result.count;
 }
 
+ssize_t ap2_event_send_unit_volume_notification(rtsp_conn_info *conn, double volume) {
+  if (!(volume >= 0.0 && volume <= 1.0)) return -1;
+  plist_t command = plist_new_dict();
+  plist_t params = plist_new_dict();
+  plist_dict_set_item(params, "volume", plist_new_real(volume));
+  plist_dict_set_item(command, "value", plist_new_string("dvlc"));
+  plist_dict_set_item(command, "volume", plist_new_real(volume));
+  plist_dict_set_item(command, "type", plist_new_string("sendMediaRemoteCommand"));
+  plist_dict_set_item(command, "params", params);
+  const auto result = ap2_event_port_post_command(conn, command);
+  plist_free(command);
+  return result;
+}
+
 ssize_t ap2_event_send_update_info(rtsp_conn_info *conn) {
   // sends the updateInfo plist on the event port
   ssize_t result = -1;

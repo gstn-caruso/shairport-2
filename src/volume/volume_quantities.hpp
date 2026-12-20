@@ -68,6 +68,8 @@ public:
   constexpr double value() const { return value_; }
   constexpr bool isMute() const { return value_ == -144; }
   bool isPlayable() const { return value_ >= -30 && value_ <= 0 && std::isfinite(value_); }
+  double unitLevel() const { return isPlayable() ? (value_ + 30.0) / 30.0 : 0.0; }
+  static AirPlayVolume fromUnitLevel(double fraction) { return AirPlayVolume{30.0 * fraction - 30.0}; }
   auto operator<=>(const AirPlayVolume &) const = default;
   friend void PrintTo(AirPlayVolume level, std::ostream *out) { *out << level.value_ << " (AirPlay volume)"; }
 private:

@@ -31,6 +31,9 @@ Avahi or NQPTP. Invalid arguments exit 2; configuration or startup errors exit 1
 .SH CONFIGURATION
 See shairport-2.conf.sample for PulseAudio server and sink, volume,
 channel mapping, network interface, UDP ports and synchronisation settings.
+By default, AirPlay volume and mute control the selected PulseAudio sink's
+master volume. Changes to the sink are reported to the connected sender.
+Set pulseaudio.sync_master_volume to "no" to use independent software volume.
 Removed backend, service selection, DSP and metadata-export settings are errors.
 Without --config, use shairport-2.conf in the installation configuration
 directory (/etc in Debian packages). An absent default file uses built-in

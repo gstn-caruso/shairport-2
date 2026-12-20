@@ -97,6 +97,7 @@ typedef struct {
   // Defaults to "shairport-2". shairport-2 must be playing to see it.
 
   char *pa_sink; // the name (or id) of the sink that shairport-2 will play on.
+  int pa_sync_master_volume;
 
 
 

@@ -47,6 +47,7 @@ TEST(ConfigurationLease, RetainsMappedStringsAndParsedTreeAfterSourceRemovalAndS
   EXPECT_STREQ(config.service_name, "Owned Receiver");
   EXPECT_STREQ(config.password, "test credential");
   EXPECT_STREQ(config.pa_server, "owned-server");
+  EXPECT_EQ(config.pa_sync_master_volume, 1);
   EXPECT_STREQ(config.cmd_start, "owned-hook");
   EXPECT_STREQ(config.cmd_stop, "stop-hook");
   EXPECT_STREQ(config.cmd_active_start, "active-hook");

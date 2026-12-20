@@ -11,6 +11,7 @@ struct PairingOptions;
 int rtsp_listener_start(std::shared_ptr<SharedRtpTimingSettings> timing,
                         std::shared_ptr<PairingDirectoryPort> directory,
                         std::shared_ptr<const PairingOptions> options);
+bool is_principal_session(const rtsp_conn_info *conn);
 class RtspMessage;
 using rtsp_message = RtspMessage;
 extern "C" {
