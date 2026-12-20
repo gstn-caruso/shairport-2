@@ -1,3 +1,9 @@
+## [7.1.0](https://github.com/gstn-caruso/shairport-2/compare/v7.0.2...v7.1.0) (2026-12-20)
+
+### Features
+
+* **audio:** synchronize AirPlay and master volume by default ([#88](https://github.com/gstn-caruso/shairport-2/issues/88)) ([6f9cfd7](https://github.com/gstn-caruso/shairport-2/commit/6f9cfd727e19121e4af3f0b940e67aac9695fa52))
+
 ## [7.0.2](https://github.com/gstn-caruso/shairport-2/compare/v7.0.1...v7.0.2) (2026-10-15)
 
 ### Bug Fixes
