@@ -49,6 +49,7 @@ std::expected<void, std::string> validateConfigurationTypes(const config_t &sett
     "pulseaudio.default_channel_layouts",
     "pulseaudio.server",
     "pulseaudio.sink",
+    "pulseaudio.sync_master_volume",
     "sessioncontrol.allow_session_interruption",
     "sessioncontrol.before_play_begins_returns_output",
     "sessioncontrol.run_this_after_play_ends",

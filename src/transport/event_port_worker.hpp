@@ -23,7 +23,8 @@ public:
   // Factory consumes each accepted descriptor, including on failure. Dependencies outlive stop;
   // callbacks must not throw or invoke stop on this worker's own thread.
   std::expected<void,int> start(int boundFd,EventCommandExchange &exchange,
-                              ChannelFactory factory,std::function<void()> initialCommand);
+                              ChannelFactory factory,std::function<void()> initialCommand,
+                              std::function<void()> periodicCommand = {});
   void requestStop();
   int stop();
 private:
@@ -34,6 +35,7 @@ private:
   EventCommandExchange *exchange_ = nullptr;
   ChannelFactory factory_;
   std::function<void()> initial_;
+  std::function<void()> periodic_;
   std::shared_ptr<EventChannelInterrupt> interrupt_;
   int listener_ = -1,wake_ = -1,error_ = 0;
   bool stopping_ = false,joining_ = false;

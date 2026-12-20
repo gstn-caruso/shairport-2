@@ -90,6 +90,29 @@ TEST(EventPortWorker, AcceptsOneClientAndInitializesOnceBeforeIdleStop) {
   EXPECT_EQ(fcntl(fd,F_GETFD),-1); EXPECT_EQ(fcntl(state->accepted.load(),F_GETFD),-1); close(client);
 }
 
+TEST(EventPortWorker, PeriodicCommandRunsAfterConnectionAndStopsWithWorker) {
+  BoundEventListener listener;
+  EventCommandExchange exchange;
+  EventPortWorker worker;
+  auto state = std::make_shared<EventIoState>();
+  std::promise<void> firstTick;
+  auto tick = firstTick.get_future();
+  std::atomic<unsigned> ticks{0};
+  ASSERT_TRUE(worker.start(std::exchange(listener.fd,-1), exchange, testFactory(state), [] {}, [&] {
+    if (++ticks == 1) firstTick.set_value();
+  }));
+  EXPECT_EQ(ticks.load(), 0u);
+  const int client = socket(AF_INET, SOCK_STREAM, 0);
+  ASSERT_EQ(connect(client, reinterpret_cast<sockaddr *>(&listener.address), sizeof(listener.address)), 0);
+  EXPECT_EQ(tick.wait_for(std::chrono::seconds(1)), std::future_status::ready);
+  EXPECT_EQ(worker.stop(), 0);
+  const auto finalTicks = ticks.load();
+  EXPECT_GE(finalTicks, 1u);
+  std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  EXPECT_EQ(ticks.load(), finalTicks);
+  close(client);
+}
+
 TEST(EventPortWorker, InterruptsBlockedReadBeforeJoinAndExchangeClose) {
   for (bool write : {false,true}) {
     BoundEventListener listener;

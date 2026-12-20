@@ -31,7 +31,10 @@
 #include "protocol/ap2/native_encrypted_channel.hpp"
 #include "protocol/ap2/pairing_management.hpp"
 #include "audio/output/audio_player_adapter.hpp"
+#include "audio/output/pulse_master_volume.hpp"
 #include "volume/volume_runtime.hpp"
+#include <cctype>
+#include <cstdlib>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -113,6 +116,10 @@ import receiver.protocol.rtsp.request;
 static RuntimePrincipalSession principalSession;
 static SessionRegistry sessions;
 int RTSP_connection_index = 1;
+
+bool is_principal_session(const rtsp_conn_info *conn) {
+  return conn && principalSession.isCurrent(conn->connection_number);
+}
 
 static void publishPrincipalSession() {
   principalSession.withCurrent([](SessionState *current) {
@@ -2174,16 +2181,28 @@ class RuntimeParameterVolumePort : public ParameterVolumePort {
 public:
   explicit RuntimeParameterVolumePort(rtsp_conn_info &session) : session_(session) {}
   AirPlayVolume suggestedVolume() override { return suggestedSessionVolume(&session_); }
+  void acceptWireVolume(const char *value) override {
+    if (!pulseMasterVolumeEnabled()) {
+      ParameterVolumePort::acceptWireVolume(value);
+      return;
+    }
+    char *end = nullptr;
+    const AirPlayVolume level{std::strtof(value, &end)};
+    if (end == value) return;
+    while (std::isspace(static_cast<unsigned char>(*end))) ++end;
+    if (*end == '\0') acceptVolume(level);
+  }
   void acceptVolume(AirPlayVolume volume) override {
     debug(3, "Connection %d: request to set AirPlay Volume to: %f.", session_.connection_number,
           volume.value());
-    session_.volumeControl.rememberLevel(volume);
+    if (pulseMasterVolumeEnabled() && !volume.isPlayable() && !volume.isMute()) return;
+    if (!pulseMasterVolumeEnabled()) session_.volumeControl.rememberLevel(volume);
     if (const auto ticket = principalSession.ticketFor(session_.connection_number)) {
       command_set_volume(volume.value());
       applySessionVolumeEffects(volume, session_, [&] {
         principalSession.commitIfSelected(*ticket, [&] { sharedVolumeLevel.remember(volume); });
       });
-    }
+    } else if (pulseMasterVolumeEnabled()) session_.volumeControl.rememberLevel(volume);
   }
 
 private:

@@ -29,6 +29,39 @@
 #include "protocol/ap2/ap2_event_message_handler.h"
 #include "protocol/ap2/native_event_channel.hpp"
 #include "runtime/common.h"
+#include "audio/output/pulse_master_volume.hpp"
+#include "protocol/rtsp/rtsp.h"
+#include "volume/volume_runtime.hpp"
+#include <cmath>
+
+static void synchronizeMasterVolume(SessionState *conn) {
+  if (!is_principal_session(conn)) return;
+  std::optional<AirPlayVolume> changed;
+  double previousUnitLevel = 0;
+  conn->volumeControl.performEffects([&] {
+    const auto master = pulseMasterVolume();
+    if (!master || !is_principal_session(conn)) return;
+    const auto previous = conn->volumeControl.suggestedLevel(sharedVolumeLevel);
+    previousUnitLevel = previous.unitLevel();
+    if (std::abs(previousUnitLevel - master->unitLevel()) < 0.001 &&
+        previous.isMute() == master->isMute()) return;
+    conn->volumeControl.rememberLevel(*master);
+    sharedVolumeLevel.remember(*master);
+    changed = master;
+  });
+  if (!changed || !is_principal_session(conn)) return;
+  const double target = changed->unitLevel();
+  const auto stillCurrent = [&] {
+    return is_principal_session(conn) && conn->volumeControl.rememberedLevel() == changed;
+  };
+  // Small steps avoid large volume jumps on Apple Music clients.
+  while (std::abs(target - previousUnitLevel) > 0.1 && stillCurrent()) {
+    previousUnitLevel += target > previousUnitLevel ? 0.09 : -0.09;
+    if (ap2_event_send_unit_volume_notification(conn, previousUnitLevel) <= 0) return;
+    usleep(10000);
+  }
+  if (stillCurrent()) ap2_event_send_unit_volume_notification(conn, target);
+}
 
 
 void stop_ap2_event_worker(SessionState *conn) {
@@ -47,11 +80,13 @@ void stop_ap2_event_worker(SessionState *conn) {
 }
 
 std::expected<void,int> start_ap2_event_worker(SessionState *conn,int listener) {
+  std::function<void()> synchronize;
+  if (pulseMasterVolumeEnabled()) synchronize = [conn] { synchronizeMasterVolume(conn); };
   return conn->eventPortWorker.start(listener,conn->eventCommandExchange,
       [conn](int accepted) {
         return makeInterruptibleNativeEventChannel(accepted,conn->pairingSession.eventChannel());
       },[conn] {
         debug(2,"Connection %d: AP2 Event Receiver accepted a connection",conn->connection_number);
         ap2_event_send_update_info(conn);
-      });
+      }, std::move(synchronize));
 }

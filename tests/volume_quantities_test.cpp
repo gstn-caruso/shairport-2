@@ -25,6 +25,17 @@ TEST(VolumeQuantities, ExactMuteAndPlayableRangeAreDifferentDecisions) {
   EXPECT_FALSE(AirPlayVolume{std::numeric_limits<double>::quiet_NaN()}.isPlayable());
 }
 
+TEST(VolumeQuantities, SliderLevelsMapBetweenAirPlayAndUnitVolume) {
+  EXPECT_DOUBLE_EQ(AirPlayVolume{-144}.unitLevel(), 0.0);
+  EXPECT_DOUBLE_EQ(AirPlayVolume{-30}.unitLevel(), 0.0);
+  EXPECT_DOUBLE_EQ(AirPlayVolume{-15}.unitLevel(), 0.5);
+  EXPECT_DOUBLE_EQ(AirPlayVolume{-7.5}.unitLevel(), 0.75);
+  EXPECT_DOUBLE_EQ(AirPlayVolume{0}.unitLevel(), 1.0);
+  EXPECT_EQ(AirPlayVolume::fromUnitLevel(0.0), AirPlayVolume{-30});
+  EXPECT_EQ(AirPlayVolume::fromUnitLevel(0.5), AirPlayVolume{-15});
+  EXPECT_EQ(AirPlayVolume::fromUnitLevel(1.0), AirPlayVolume{0});
+}
+
 TEST(VolumeQuantities, ConfiguredMaximumTruncatesWholeDecibelsBeforeCentibelScaling) {
   EXPECT_EQ(Decibels{-6.75}.maximumAttenuation(), CentibelAttenuation{-600});
   EXPECT_EQ(Decibels{20.009}.inCentibels().wholeCentibels(), CentibelAttenuation{2000});

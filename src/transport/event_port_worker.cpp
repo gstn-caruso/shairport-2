@@ -23,7 +23,8 @@ private:
 };
 
 std::expected<void,int> EventPortWorker::start(int fd,EventCommandExchange &exchange,
-                                            ChannelFactory factory,std::function<void()> initial) {
+                                            ChannelFactory factory,std::function<void()> initial,
+                                            std::function<void()> periodic) {
   EventWorkerFd listener(fd);
   std::lock_guard lock(mutex_);
   if (joining_ || thread_.joinable()) return std::unexpected(EALREADY);
@@ -37,6 +38,7 @@ std::expected<void,int> EventPortWorker::start(int fd,EventCommandExchange &exch
   EventWorkerFd wakeOwner(wake);
   listener_ = fd; wake_ = wake; exchange_ = &exchange; stopping_ = false; error_ = 0;
   factory_ = std::move(factory); initial_ = std::move(initial);
+  periodic_ = std::move(periodic);
   try {
     thread_ = std::jthread([this]{ run(); });
   } catch (const std::system_error &error) {
@@ -78,11 +80,12 @@ void EventPortWorker::run() {
     }
     initial_();
     pollfd idle{wake_,POLLIN,0};
-    while (poll(&idle,1,-1) < 0) {
-      if (errno == EINTR) continue;
-      std::lock_guard lock(mutex_); error_ = errno; return;
+    for (;;) {
+      const int idleResult = poll(&idle, 1, periodic_ ? 200 : -1);
+      if (idleResult > 0) return;
+      if (idleResult == 0) { periodic_(); continue; }
+      if (errno != EINTR) { std::lock_guard lock(mutex_); error_ = errno; return; }
     }
-    return;
   }
 }
 void EventPortWorker::requestStop() {
@@ -117,7 +120,7 @@ int EventPortWorker::stop() {
       close(listener); close(wake);
       lock.lock();
       listener_ = wake_ = -1; exchange_ = nullptr;
-      interrupt_.reset(); factory_ = {}; initial_ = {};
+      interrupt_.reset(); factory_ = {}; initial_ = {}; periodic_ = {};
       joining_ = false; joined_.notify_all();
     }
     result = error_;

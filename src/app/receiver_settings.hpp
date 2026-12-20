@@ -75,6 +75,7 @@ struct AudioSettings {
   std::optional<std::string> pa_server{};
   std::optional<std::string> pa_sink{};
   std::optional<std::string> pa_application_name{};
+  int pa_sync_master_volume{1};
   uint64_t six_channel_layout{};
   uint64_t eight_channel_layout{};
   int mixdown_enable{};

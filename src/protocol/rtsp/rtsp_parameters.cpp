@@ -46,7 +46,7 @@ ParameterDiagnostics RtspParameterHandler::set(const RtspMessage &request, RtspM
   while (auto parameter = parameters.nextLine()) {
     if (parameter->starts_with("volume: ")) {
       const std::string value(parameter->substr(8));
-      volume_.acceptVolume(AirPlayVolume::fromWireParameter(value.c_str()));
+      volume_.acceptWireVolume(value.c_str());
     } else if (!parameter->starts_with("progress: "))
       diagnostics.unrecognizedParameters.emplace_back(*parameter);
   }

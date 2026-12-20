@@ -20,9 +20,9 @@ public:
     action();
   }
   void rememberLevel(AirPlayVolume level) { std::lock_guard lock(mutex_); ownLevel_ = level; }
+  std::optional<AirPlayVolume> rememberedLevel() const { std::lock_guard lock(mutex_); return ownLevel_; }
   AirPlayVolume suggestedLevel(const SharedVolumeLevel &shared) const {
-    std::optional<AirPlayVolume> own;
-    { std::lock_guard lock(mutex_); own = ownLevel_; }
+    const auto own = rememberedLevel();
     return own ? *own : shared.current();
   }
   void apply(const VolumePlan &plan, bool hardwareMuteSucceeded) {

@@ -67,6 +67,12 @@ sudo cp --no-clobber /etc/shairport-2.conf.sample /etc/shairport-2.conf
 
 Edit `/etc/shairport-2.conf`: set `general.name` for the advertised name and,
 optionally, `pulseaudio.server` and `pulseaudio.sink` for the audio destination.
+AirPlay uses the selected sink's master volume at unity playback gain by
+default. Local volume and mute changes are reported to the connected AirPlay 2
+sender on the 0–100% slider scale. Set `pulseaudio.sync_master_volume = "no"`
+to use independent software volume and its configured volume range, maximum,
+profile and default level. `general.ignore_volume_control = "yes"` disables
+volume control.
 See the [sample configuration](scripts/shairport-2.conf) and
 [manual](man/shairport-2.1) for supported settings and CLI options.
 

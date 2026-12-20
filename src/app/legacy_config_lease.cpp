@@ -53,6 +53,7 @@ LegacyConfigLease::LegacyConfigLease(ReceiverSettings settings) : settings_(std:
   config.pa_server = settings_.audio_.pa_server ? settings_.audio_.pa_server->data() : nullptr;
   config.pa_sink = settings_.audio_.pa_sink ? settings_.audio_.pa_sink->data() : nullptr;
   config.pa_application_name = settings_.audio_.pa_application_name ? settings_.audio_.pa_application_name->data() : nullptr;
+  config.pa_sync_master_volume = settings_.audio_.pa_sync_master_volume;
   config.six_channel_layout = settings_.audio_.six_channel_layout;
   config.eight_channel_layout = settings_.audio_.eight_channel_layout;
   config.mixdown_enable = settings_.audio_.mixdown_enable;
