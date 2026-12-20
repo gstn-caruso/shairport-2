@@ -137,7 +137,9 @@ Production C++26 code lives in `src/`, tests in `tests/`, the timing companion i
 
 The [Ruby migration](RUBY_MIGRATION.md) uses Ruby 4.0.10, Bundler, Minitest and
 Rake. Migrated code lives in `lib/` and its tests in `test/`. From the repository
-root, with the pinned Ruby installed, run:
+root, with the pinned Ruby installed, run the Ruby suite. Configuration tests
+also require libconfig with SONAME `libconfig.so.15`, its development headers,
+and a C compiler (`cc`) for the ABI check.
 
 ```sh
 bundle install

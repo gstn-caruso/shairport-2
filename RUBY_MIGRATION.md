@@ -151,6 +151,13 @@ and results from this run are in the local `build/ruby-reference/` directory.
 Reference reproduction on the pinned compiler and target distribution remains
 pending, along with playback measurements and native dependency prototypes.
 
+The libconfig feasibility check now passes with Ruby 4.0.10, FFI 1.17.4 and
+libconfig 1.8.3 on Arch Linux x86_64. The binding loads `libconfig.so.15`
+explicitly because allocation and diagnostic access depend on its public
+`config_t` layout. Its [ABI test](test/native/lib_config_abi_test.rb) compares
+the struct size, field offsets, and type constants with the installed C headers.
+The target distribution's libconfig ABI still needs verification.
+
 ### 2. Port settings, lifecycle and deterministic domain logic
 
 - Port `src/app/`, `src/runtime/` and the relevant `src/platform/utilities/`
@@ -180,8 +187,41 @@ The initial Ruby slice implements startup argument parsing in
 [`StartupOptions`](lib/shairport2/application/startup_options.rb). Its
 [tests](test/application/startup_options_test.rb) cover all 21 cases from
 [`tests/startup_options_test.cpp`](tests/startup_options_test.cpp), with explicit
-error messages and configuration path ownership. Executing the parsed operations
-and validating configuration remain pending.
+error messages and configuration path ownership.
+
+[`ConfigurationFile`](lib/shairport2/configuration/configuration_file.rb)
+loads the selected file, preserving the missing-default and explicit-path
+behavior. The [libconfig binding](lib/shairport2/native/lib_config.rb) returns
+owned Ruby settings with their original types, including numeric widths and
+array/list distinctions. Its [tests](test/configuration/configuration_file_test.rb)
+cover file selection, malformed input and line diagnostics, included files,
+unreadable files, native grammar, and successful reads following errors.
+
+[`ConfigurationLoader`](lib/shairport2/configuration/configuration_loader.rb)
+now invokes the [preflight validator](lib/shairport2/configuration/configuration_validator.rb),
+which ports the removed-key checks and all structural, scalar, aggregate, and
+integer-width checks in the reference configuration validator. It also resolves
+the effective network configuration in
+[`NetworkSettings`](lib/shairport2/configuration/network_settings.rb), including
+RTSP and UDP ports, service identity and registration types, password, interface
+selection, and the DACP scan interval. The
+[loader tests](test/configuration/configuration_loader_test.rb) cover the
+accepted types, rejected keys, error ordering, and port boundary behavior.
+A differential run of 171 configuration fixtures agreed with the reference
+`--check-config` exit statuses and error messages.
+
+[`ConfigurationEnvironment`](lib/shairport2/configuration/configuration_environment.rb)
+provides the hostname, version strings, hardware address, interface lookup, and
+timing interface used to derive receiver identity. The
+[service name formatter](lib/shairport2/configuration/service_name_formatter.rb)
+preserves sequential token expansion and the 50-byte UTF-8 name limit. The
+[network settings tests](test/configuration/network_settings_test.rb) cover the
+48-bit AirPlay device identity, configuration overrides, and ordered warning and
+notice diagnostics, including warnings retained on fatal errors. A separate
+differential run of 19 network configuration fixtures matched the effective
+C++ network values and diagnostic order with the same injected environment.
+Collecting that environment from the running system, remaining value-specific
+validation and effective settings, and startup operation execution are pending.
 
 ### 3. Port discovery, RTSP, pairing and sessions
 

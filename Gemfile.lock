@@ -1,6 +1,8 @@
 GEM
   remote: https://rubygems.org/
   specs:
+    ffi (1.17.4)
+    ffi (1.17.4-x86_64-linux-gnu)
     minitest (6.0.0)
       prism (~> 1.5)
     prism (1.8.2)
@@ -11,10 +13,13 @@ PLATFORMS
   x86_64-linux
 
 DEPENDENCIES
+  ffi (~> 1.17)
   minitest (~> 6.0)
   rake (~> 13.3)
 
 CHECKSUMS
+  ffi (1.17.4) sha256=bcd1642e06f0d16fc9e09ac6d49c3a7298b9789bcb58127302f934e437d60acf
+  ffi (1.17.4-x86_64-linux-gnu) sha256=9d3db14c2eae074b382fa9c083fe95aec6e0a1451da249eab096c34002bc752d
   minitest (6.0.0) sha256=4ca597fc1d735ea18d2b4b98c5fb1d5a6da4a6f35ddf32bd5fa3eded33a453be
   prism (1.8.2) sha256=de088096c9a0e1f298edf2b2a84740ed54d56b5d60b88536f40831599d1116ef
   rake (13.3.1) sha256=8c9e89d09f66a26a01264e7e3480ec0607f0c497a861ef16063604b1b08eb19c

@@ -1,1 +1,4 @@
 require_relative "shairport2/application/startup_options"
+require_relative "shairport2/configuration/service_name_formatter"
+require_relative "shairport2/configuration/configuration_file"
+require_relative "shairport2/configuration/configuration_loader"
